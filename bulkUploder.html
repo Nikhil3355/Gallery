@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>My Gallery — Bulk Encrypt &amp; Upload</title>
+<style>
+  :root{color-scheme:dark;--panel:#151c28;--line:#293548;--text:#eef3fb;--muted:#9eabc0;--accent:#8c7bff;--bad:#ff8585;--good:#7be0a4;--warn:#ffca70}
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(135deg,#0c1018,#111827);color:var(--text);font:15px/1.5 system-ui,Segoe UI,sans-serif;padding:24px}
+  main{max-width:1000px;margin:auto}
+  .tag{color:#b8adff;letter-spacing:.16em;font-size:12px;font-weight:700}
+  h1{font-size:clamp(26px,5vw,40px);line-height:1.1;margin:10px 0}
+  h2{margin:0 0 6px;font-size:18px}
+  p,.hint{color:var(--muted)}
+  .panel{background:rgba(21,28,40,.95);border:1px solid var(--line);border-radius:18px;padding:22px;margin:18px 0}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  button{border:0;border-radius:10px;padding:11px 16px;font-weight:700;cursor:pointer;background:var(--accent);color:#fff;font:inherit;font-weight:700}
+  button.secondary{background:#293548}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  label{display:block;font-weight:650;margin:14px 0 6px}
+  input[type=password],input[type=text]{width:100%;padding:11px;border-radius:10px;border:1px solid #3a4860;background:#0d1420;color:#fff;font:inherit}
+  .status{padding:12px;border-radius:10px;background:#0d1420;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .status.bad{color:var(--bad)} .status.good{color:var(--good)}
+  progress{width:100%;height:14px;margin-top:14px;accent-color:var(--accent)}
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:12px}
+  .stat{background:#0d1420;border:1px solid var(--line);padding:12px;border-radius:12px}
+  .stat b{display:block;font-size:22px}
+  .warning{border-left:3px solid var(--warn);padding-left:12px;color:#f1d9a7}
+  .check{display:flex;gap:9px;align-items:flex-start;font-weight:400}
+  .check input{margin-top:5px}
+  .tablewrap{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:12px;margin-top:12px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+  th{position:sticky;top:0;background:#101826;z-index:1}
+  td input[type=text]{padding:6px 8px}
+  .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:#293548}
+  .badge.new{background:#2c4a3a;color:var(--good)} .badge.old{background:#3a3560;color:#cfc8ff} .badge.warn{background:#4d3f1f;color:var(--warn)}
+  #reauth{display:none;border:1px solid var(--warn);background:#2a2415;border-radius:12px;padding:12px;margin-top:12px}
+  #log{max-height:180px;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--muted)}
+  footer{font-size:12px;color:var(--muted);padding:8px 2px}
+  @media(max-width:700px){body{padding:14px}.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<main>
+  <div class="tag">MY GALLERY · BULK UPLOADER</div>
+  <h1>Encrypt &amp; upload many actresses at once</h1>
+  <p>Pick a letter folder (for example <b>S</b>) that contains one sub-folder per actress. Images are encrypted in your browser (PG02), uploaded to your Drive folder with random <code>.enc</code> names, and catalogued in your Google Sheet. Originals are never changed.</p>
+
+  <section class="panel">
+    <h2>1. Connect Google</h2>
+    <p>Use the same Google account as your gallery.</p>
+    <div class="row"><button id="signIn">Sign in with Google</button><span id="authStatus" class="hint">Not connected</span></div>
+    <div id="reauth"><b>Google session needs re-authorising.</b> The upload is paused. <button id="reauthBtn" style="margin-left:8px">Re-authorise &amp; continue</button></div>
+  </section>
+
+  <section class="panel">
+    <h2>2. Choose the letter folder</h2>
+    <p>Expected layout: <code>S / Sandra / photo.jpg</code>. Selecting the parent folder that contains letter folders also works. You can edit names or untick actresses below.</p>
+    <div class="row"><button id="chooseSource" class="secondary">Choose folder</button><span id="sourceSummary" class="hint">No folder selected</span></div>
+    <input id="sourceInput" type="file" webkitdirectory directory multiple hidden>
+    <div class="tablewrap" id="tableWrap" hidden>
+      <table><thead><tr><th><input type="checkbox" id="selectAll" checked></th><th>Actress name (editable)</th><th>Images</th><th>Size</th><th>Catalogue</th><th>Progress</th></tr></thead><tbody id="groupBody"></tbody></table>
+    </div>
+    <div class="status" id="scanStatus">Waiting for a folder.</div>
+  </section>
+
+  <section class="panel">
+    <h2>3. Encryption password</h2>
+    <p class="warning">Must be the <b>same password</b> you use to view photos in the gallery (the gallery uses one password for everything). The tool checks it against an image already in your library before uploading anything.</p>
+    <label for="password">Password (minimum 12 characters)</label>
+    <input id="password" type="password" autocomplete="new-password" placeholder="Your gallery encryption password">
+    <label for="password2">Confirm password</label>
+    <input id="password2" type="password" autocomplete="new-password" placeholder="Re-enter the same password">
+    <label class="check"><input type="checkbox" id="ack"> I understand that the password is not saved and lost passwords cannot be recovered.</label>
+    <div class="row" style="margin-top:16px">
+      <button id="start" disabled>Encrypt &amp; upload</button>
+      <button id="cancel" class="secondary" disabled>Cancel</button>
+      <button id="clearResume" class="secondary" title="Forget which files this browser already uploaded">Clear resume memory</button>
+    </div>
+    <progress id="progress" value="0" max="100"></progress>
+    <div class="stats">
+      <div class="stat"><b id="sTotal">0</b><span>To process</span></div>
+      <div class="stat"><b id="sDone">0</b><span>Uploaded</span></div>
+      <div class="stat"><b id="sSkipped">0</b><span>Skipped (done before)</span></div>
+      <div class="stat"><b id="sFailed">0</b><span>Failed</span></div>
+      <div class="stat"><b id="sRows">0</b><span>Sheet rows added</span></div>
+    </div>
+    <div class="status" id="runStatus">Ready when Google, folder, password and confirmation are set.</div>
+    <div class="status" id="log" hidden></div>
+    <div class="row" style="margin-top:12px"><button id="downloadReport" class="secondary" hidden>Download run report</button></div>
+  </section>
+
+  <footer>Format: PG02 + 16-byte salt + 12-byte random IV per file + AES-GCM ciphertext (PBKDF2-SHA-256, 600,000 iterations) — identical to your existing encryptor, so the gallery decrypts these files unchanged. Nothing is sent anywhere except encrypted bytes to your own Drive and row data to your own Sheet. Keep the tab open and the computer awake while it runs.</footer>
+</main>
+
+<script>
+"use strict";
+(() => {
+  /* ---------- Config (same as js/api.js) ---------- */
+  const CONFIG = {
+    clientId: "654272049639-gkqqeu5pp1inhcv0n9b8h0llpg3pvhqq.apps.googleusercontent.com",
+    spreadsheetId: "13ZZYRUIyyMvhPwywAXKth_G6dJVcjSoGatFR27_HyzY",
+    imagesFolderId: "1jP9PVyHyd2B6KUpmRefMcOy1C1FEg7Gz",
+    actressesSheet: "Actresses",
+    imagesSheet: "Images",
+    scopes: "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets"
+  };
+  const CONCURRENCY = 3, ROW_BATCH = 20, MIN_PW = 12, PBKDF2_ITER = 600000;
+  const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|avif)$/i;
+  const RESUME_KEY = "pg-bulk-done-v1";
+  const $ = id => document.getElementById(id);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const norm = v => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const uuid = () => crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === "x" ? r : (r & 3 | 8)).toString(16); });
+  const fmtSize = n => n > 1073741824 ? (n / 1073741824).toFixed(2) + " GB" : (n / 1048576).toFixed(1) + " MB";
+
+  /* ---------- Auth ---------- */
+  let accessToken = null, tokenExpiresAt = 0, tokenPromise = null, reauthResolve = null;
+  function loadGIS() {
+    return new Promise((resolve, reject) => {
+      if (window.google?.accounts?.oauth2) return resolve();
+      const s = document.createElement("script"); s.src = "https://accounts.google.com/gsi/client"; s.async = true;
+      s.onload = resolve; s.onerror = () => reject(new Error("Google sign-in library could not load.")); document.head.appendChild(s);
+    });
+  }
+  async function requestToken(prompt) {
+    await loadGIS();
+    return new Promise((resolve, reject) => {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: CONFIG.clientId, scope: CONFIG.scopes, include_granted_scopes: true,
+        callback: r => {
+          if (r.error || !r.access_token) return reject(new Error(r.error_description || r.error || "Sign-in not completed."));
+          accessToken = r.access_token; tokenExpiresAt = Date.now() + Number(r.expires_in || 3600) * 1000; resolve();
+        },
+        error_callback: e => reject(new Error(e?.message || "Google sign-in popup failed. Allow pop-ups and try again."))
+      });
+      client.requestAccessToken({ prompt });
+    });
+  }
+  function waitForUserReauth() { $("reauth").style.display = "block"; return new Promise(res => { reauthResolve = res; }); }
+  $("reauthBtn").addEventListener("click", async () => {
+    try { await requestToken(""); $("reauth").style.display = "none"; const r = reauthResolve; reauthResolve = null; r && r(); }
+    catch (e) { log("Re-authorise failed: " + e.message); }
+  });
+  async function getToken() {
+    if (accessToken && Date.now() < tokenExpiresAt - 60000) return accessToken;
+    if (!tokenPromise) tokenPromise = (async () => { try { await requestToken(""); } catch (_) { await waitForUserReauth(); } })().finally(() => { tokenPromise = null; });
+    await tokenPromise; return accessToken;
+  }
+  async function gfetch(url, opts = {}, tries = 5) {
+    let last;
+    for (let a = 0; a < tries; a++) {
+      try {
+        const token = await getToken();
+        const headers = new Headers(opts.headers || {}); headers.set("Authorization", "Bearer " + token);
+        const res = await fetch(url, { ...opts, headers });
+        if (res.status === 401) { accessToken = null; last = new Error("Authorization expired."); continue; }
+        if (res.status === 429 || res.status >= 500) { last = new Error("Google API " + res.status); await sleep(1000 * 2 ** a + Math.random() * 500); continue; }
+        if (!res.ok) {
+          let d = ""; try { d = (await res.json())?.error?.message || ""; } catch (_) {}
+          if (res.status === 403 && /rate|quota/i.test(d)) { last = new Error(d); await sleep(1500 * 2 ** a); continue; }
+          const e = new Error(d || `Google API request failed (${res.status}).`); e.fatal = true; throw e;
+        }
+        return res;
+      } catch (e) { if (e.fatal) throw e; last = e; await sleep(800 * 2 ** a); }
+    }
+    throw last || new Error("Request failed.");
+  }
+
+  /* ---------- Sheets ---------- */
+  async function getTable(sheet) {
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values/${encodeURIComponent(sheet + "!A:Z")}`;
+    const values = (await (await gfetch(url)).json()).values || [];
+    const need = sheet === CONFIG.actressesSheet ? "actressname" : "drivefileid";
+    const hi = values.findIndex(r => r.map(norm).includes(need));
+    if (hi < 0) throw new Error(`Could not find the expected headers in the '${sheet}' sheet. Nothing was written.`);
+    return { headers: values[hi].map(v => String(v || "").trim()), rows: values.slice(hi + 1).filter(r => r.some(c => String(c || "").trim())) };
+  }
+  const col = (headers, names) => { const n = headers.map(norm); for (const x of names) { const i = n.indexOf(norm(x)); if (i >= 0) return i; } return -1; };
+  const buildRow = (headers, vals) => headers.map(h => Object.prototype.hasOwnProperty.call(vals, norm(h)) ? vals[norm(h)] : "");
+  async function appendRows(sheet, rows) {
+    if (!rows.length) return;
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values/${encodeURIComponent(sheet + "!A:Z")}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+    await gfetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: rows }) });
+  }
+  let chain = Promise.resolve();
+  const locked = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+
+  /* ---------- Crypto ---------- */
+  const MAGIC = new TextEncoder().encode("PG02");
+  async function deriveKey(password, salt, usage) {
+    const mat = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: PBKDF2_ITER, hash: "SHA-256" }, mat, { name: "AES-GCM", length: 256 }, false, [usage]);
+  }
+  async function encryptFile(file, key, salt) {
+    const plain = await file.arrayBuffer(), iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
+    const out = new Uint8Array(32 + cipher.byteLength);
+    out.set(MAGIC, 0); out.set(salt, 4); out.set(iv, 20); out.set(new Uint8Array(cipher), 32);
+    return out;
+  }
+  /* Returns "match" | "mismatch" | "none" (no existing image to test against) */
+  async function verifyPasswordAgainstLibrary(password, imagesTable) {
+    const di = col(imagesTable.headers, ["DriveFileID"]), vi = col(imagesTable.headers, ["EncryptionVersion"]);
+    const row = imagesTable.rows.find(r => r[di] && (vi < 0 || String(r[vi] || "PG02") === "PG02"));
+    if (!row) return "none";
+    try {
+      const buf = new Uint8Array(await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(row[di])}?alt=media`)).arrayBuffer());
+      if (new TextDecoder().decode(buf.slice(0, 4)) !== "PG02") return "none";
+      const key = await deriveKey(password, buf.slice(4, 20), "decrypt");
+      await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(20, 32) }, key, buf.slice(32));
+      return "match";
+    } catch (e) { return e.name === "OperationError" ? "mismatch" : "none"; }
+  }
+
+  /* ---------- Drive ---------- */
+  async function uploadToDrive(bytes) {
+    const meta = { name: uuid() + ".enc", mimeType: "application/octet-stream", parents: [CONFIG.imagesFolderId], appProperties: { encryptionVersion: "PG02" } };
+    const init = await gfetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": String(bytes.length) },
+      body: JSON.stringify(meta)
+    });
+    const loc = init.headers.get("Location");
+    if (!loc) throw new Error("Drive did not return an upload URL.");
+    const fin = await gfetch(loc, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: new Blob([bytes]) });
+    return fin.json();
+  }
+
+  /* ---------- Resume memory ---------- */
+  const loadDone = () => { try { return new Set(JSON.parse(localStorage.getItem(RESUME_KEY) || "[]")); } catch (_) { return new Set(); } };
+  const saveDone = set => { try { localStorage.setItem(RESUME_KEY, JSON.stringify([...set])); } catch (_) {} };
+
+  /* ---------- UI state ---------- */
+  let groups = [];          // {folder, name, files:[{file,rel,key}], bytes, selected, el:{...}}
+  let detectedLetter = "";
+  let catalogue = null;     // {headers, rows, nameIdx, idIdx}
+  let running = false, cancelRequested = false;
+  const stats = { total: 0, done: 0, skipped: 0, failed: 0, rows: 0 };
+  const report = { startedAt: null, uploaded: [], failures: [], orphans: [] };
+
+  function log(msg) { const el = $("log"); el.hidden = false; el.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`; el.scrollTop = el.scrollHeight; }
+  function setStatus(id, text, cls = "") { const el = $(id); el.className = "status" + (cls ? " " + cls : ""); el.textContent = text; }
+  function renderStats() {
+    $("sTotal").textContent = stats.total; $("sDone").textContent = stats.done; $("sSkipped").textContent = stats.skipped;
+    $("sFailed").textContent = stats.failed; $("sRows").textContent = stats.rows;
+    const finished = stats.done + stats.skipped + stats.failed;
+    $("progress").value = stats.total ? Math.round(finished / stats.total * 100) : 0;
+  }
+  function updateReady() {
+    const pw = $("password").value;
+    $("start").disabled = running || !(accessToken && groups.some(g => g.selected) && pw.length >= MIN_PW && pw === $("password2").value && $("ack").checked);
+  }
+  ["password", "password2", "ack"].forEach(id => $(id).addEventListener("input", updateReady));
+
+  /* ---------- Sign in ---------- */
+  $("signIn").addEventListener("click", async () => {
+    $("signIn").disabled = true;
+    try {
+      $("authStatus").textContent = "Connecting…";
+      await requestToken("consent");
+      $("authStatus").textContent = "Google connected ✓";
+      await loadCatalogue(); renderGroups(); updateReady();
+    } catch (e) { $("authStatus").textContent = "Failed: " + e.message; }
+    finally { $("signIn").disabled = false; }
+  });
+  async function loadCatalogue() {
+    const t = await getTable(CONFIG.actressesSheet);
+    catalogue = { ...t, nameIdx: col(t.headers, ["ActressName", "Name"]), idIdx: col(t.headers, ["ActressID"]) };
+    if (catalogue.nameIdx < 0) throw new Error("ActressName column missing in Actresses sheet.");
+    $("authStatus").textContent = `Google connected ✓ · ${catalogue.rows.length} actresses in catalogue`;
+  }
+  const findActress = name => catalogue ? catalogue.rows.find(r => String(r[catalogue.nameIdx] || "").trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()) : null;
+
+  /* ---------- Folder scan ---------- */
+  $("chooseSource").addEventListener("click", () => $("sourceInput").click());
+  $("sourceInput").addEventListener("change", () => {
+    const done = loadDone(), map = new Map(), letters = new Set(); let loose = 0;
+    for (const file of Array.from($("sourceInput").files || [])) {
+      if (!IMAGE_EXT.test(file.name)) continue;
+      const parts = (file.webkitRelativePath || file.name).split("/"), root = parts[0], inner = parts.slice(1, -1);
+      let actress;
+      if (/^[A-Za-z]$/.test(root)) { letters.add(root.toUpperCase()); actress = inner[0]; }
+      else if (inner.length >= 2 && /^[A-Za-z]$/.test(inner[0])) { letters.add(inner[0].toUpperCase()); actress = inner[1]; }
+      else actress = inner.length ? inner[0] : root;
+      if (!actress) { loose++; continue; }
+      const rel = parts.join("/");
+      if (!map.has(actress)) map.set(actress, { folder: actress, name: actress.replace(/\s+/g, " ").trim(), files: [], bytes: 0, selected: true });
+      const g = map.get(actress); g.files.push({ file, rel, key: `${rel}|${file.size}|${file.lastModified}` }); g.bytes += file.size;
+    }
+    groups = [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+    detectedLetter = letters.size === 1 ? [...letters][0] : "";
+    const total = groups.reduce((s, g) => s + g.files.length, 0), prior = groups.reduce((s, g) => s + g.files.filter(f => done.has(f.key)).length, 0);
+    $("sourceSummary").textContent = groups.length ? `${groups.length} actress folders · ${total.toLocaleString()} images` : "No supported images found";
+    setStatus("scanStatus", groups.length
+      ? `Detected ${groups.length} actress folder(s), ${total.toLocaleString()} images${detectedLetter ? `, letter ${detectedLetter}` : letters.size > 1 ? ` (multiple letters: ${[...letters].join(", ")})` : ""}.` +
+        (prior ? `\n${prior.toLocaleString()} image(s) were already uploaded from this browser earlier and will be skipped.` : "") +
+        (loose ? `\n${loose} image(s) sitting directly in a letter folder were ignored (no actress folder).` : "")
+      : "No supported images found. Choose the letter folder containing actress sub-folders.");
+    renderGroups(); updateReady();
+  });
+  function renderGroups() {
+    const body = $("groupBody"); body.replaceChildren(); $("tableWrap").hidden = !groups.length;
+    for (const g of groups) {
+      const tr = document.createElement("tr"), tdSel = document.createElement("td"), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = g.selected; cb.addEventListener("change", () => { g.selected = cb.checked; updateReady(); }); tdSel.append(cb);
+      const tdName = document.createElement("td"), inp = document.createElement("input"); inp.type = "text"; inp.value = g.name; inp.maxLength = 120;
+      const tdCat = document.createElement("td"), badge = document.createElement("span"); badge.className = "badge";
+      const refreshBadge = () => {
+        badge.className = "badge"; badge.textContent = "";
+        if (!catalogue) { badge.textContent = "sign in to check"; return; }
+        const hit = findActress(g.name); badge.textContent = hit ? "existing" : "new"; badge.classList.add(hit ? "old" : "new");
+        if (detectedLetter && g.name && g.name[0].toUpperCase() !== detectedLetter) { badge.textContent += " · ⚠ not " + detectedLetter; badge.classList.add("warn"); }
+      };
+      inp.addEventListener("input", () => { g.name = inp.value.replace(/\s+/g, " ").trim(); refreshBadge(); }); tdName.append(inp);
+      refreshBadge(); tdCat.append(badge);
+      const tdN = document.createElement("td"); tdN.textContent = g.files.length.toLocaleString();
+      const tdS = document.createElement("td"); tdS.textContent = fmtSize(g.bytes);
+      const tdP = document.createElement("td"); tdP.textContent = "—"; g.progressEl = tdP; g.completed = 0;
+      tr.append(tdSel, tdName, tdN, tdS, tdCat, tdP); body.append(tr);
+    }
+  }
+  $("selectAll").addEventListener("change", e => { groups.forEach(g => g.selected = e.target.checked); renderGroups(); updateReady(); });
+  $("clearResume").addEventListener("click", () => { try { localStorage.removeItem(RESUME_KEY); } catch (_) {} log("Resume memory cleared."); });
+
+  /* ---------- Run ---------- */
+  $("cancel").addEventListener("click", () => { cancelRequested = true; $("cancel").disabled = true; setStatus("runStatus", "Cancelling… finishing in-flight files and saving their sheet rows."); });
+  window.addEventListener("beforeunload", e => { if (running) { e.preventDefault(); e.returnValue = ""; } });
+
+  $("start").addEventListener("click", async () => {
+    const password = $("password").value;
+    if (password.length < MIN_PW || password !== $("password2").value) return setStatus("runStatus", "Passwords must match and be at least 12 characters.", "bad");
+    const selected = groups.filter(g => g.selected && g.name);
+    if (!selected.length) return setStatus("runStatus", "Select at least one actress with a name.", "bad");
+    const dupNames = new Set(); for (const g of selected) { const k = g.name.toLocaleLowerCase(); if (dupNames.has(k)) return setStatus("runStatus", `Two folders map to the same name "${g.name}". Rename or untick one.`, "bad"); dupNames.add(k); }
+
+    running = true; cancelRequested = false; Object.assign(stats, { total: 0, done: 0, skipped: 0, failed: 0, rows: 0 });
+    Object.assign(report, { startedAt: new Date().toISOString(), uploaded: [], failures: [], orphans: [] });
+    $("downloadReport").hidden = true; $("cancel").disabled = false; $("start").disabled = true; $("log").textContent = ""; renderStats();
+    let wakeLock = null; try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (_) {}
+
+    try {
+      setStatus("runStatus", "Reading Google Sheets…");
+      await getToken();
+      const imagesTable = await getTable(CONFIG.imagesSheet);
+      await loadCatalogue();
+
+      setStatus("runStatus", "Checking password against your existing library…");
+      const check = await verifyPasswordAgainstLibrary(password, imagesTable);
+      if (check === "mismatch" && !confirm("This password does NOT decrypt the images already in your library.\n\nPhotos uploaded now would only open with this new password, and the gallery accepts a single password.\n\nContinue anyway?")) throw new Error("Stopped: password does not match your existing library.");
+      log(check === "match" ? "Password verified against an existing library image." : check === "none" ? "No existing image to verify against (empty library)." : "Warning: password differs from existing library (you chose to continue).");
+
+      setStatus("runStatus", "Deriving encryption key…");
+      const salt = crypto.getRandomValues(new Uint8Array(16)), key = await deriveKey(password, salt, "encrypt");
+      $("password").value = ""; $("password2").value = ""; $("ack").checked = false;
+
+      // Ensure every actress exists in the sheet (one batched append for new ones).
+      const actHeaders = catalogue.headers, newRows = [], idByGroup = new Map();
+      for (const g of selected) {
+        const hit = findActress(g.name);
+        if (hit) idByGroup.set(g, (catalogue.idIdx >= 0 && String(hit[catalogue.idIdx] || "")) || String(hit[catalogue.nameIdx]));
+        else { const id = uuid(); idByGroup.set(g, id); newRows.push(buildRow(actHeaders, { actressid: id, actressname: g.name, sortname: g.name.toLocaleLowerCase(), dateadded: new Date().toISOString() })); }
+      }
+      if (newRows.length) { await appendRows(CONFIG.actressesSheet, newRows); log(`Created ${newRows.length} new actress entr${newRows.length === 1 ? "y" : "ies"} in the sheet.`); }
+
+      // Build job list, skipping files already completed earlier.
+      const done = loadDone(), jobs = [];
+      for (const g of selected) { g.completed = 0; for (const f of g.files) { stats.total++; if (done.has(f.key)) { stats.skipped++; g.completed++; } else jobs.push({ g, f, actressId: idByGroup.get(g) }); } }
+      for (const g of selected) g.progressEl.textContent = `${g.completed}/${g.files.length}`;
+      renderStats(); log(`${jobs.length} file(s) to upload, ${stats.skipped} skipped.`);
+
+      const imgHeaders = imagesTable.headers; let pending = [];
+      const flush = () => locked(async () => {
+        if (!pending.length) return;
+        const batch = pending.splice(0);
+        try {
+          await appendRows(CONFIG.imagesSheet, batch.map(b => b.row));
+          batch.forEach(b => { done.add(b.job.f.key); stats.rows++; }); saveDone(done); renderStats();
+        } catch (e) { pending.unshift(...batch); log("Sheet write failed (will retry): " + e.message); }
+      });
+
+      let next = 0;
+      const worker = async () => {
+        while (!cancelRequested) {
+          const job = jobs[next++]; if (!job) return;
+          const { g, f } = job;
+          try {
+            const bytes = await encryptFile(f.file, key, salt);
+            const drive = await uploadToDrive(bytes);
+            const imageId = uuid();
+            pending.push({ job, imageId, driveFileId: drive.id, row: buildRow(imgHeaders, { imageid: imageId, actressid: job.actressId, drivefileid: drive.id, category: "Photo", filesize: bytes.length, encryptionversion: "PG02", dateadded: new Date().toISOString() }) });
+            stats.done++; report.uploaded.push({ path: f.rel, actress: g.name, imageId, driveFileId: drive.id });
+            if (pending.length >= ROW_BATCH) await flush();
+          } catch (e) { stats.failed++; report.failures.push({ path: f.rel, error: e.message }); log(`FAILED ${f.rel}: ${e.message}`); }
+          g.completed++; g.progressEl.textContent = `${g.completed}/${g.files.length}`; renderStats();
+          setStatus("runStatus", `${cancelRequested ? "Stopping" : "Working"} — ${stats.done + stats.failed + stats.skipped} of ${stats.total}\nCurrent: ${g.name}`);
+        }
+      };
+      await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+
+      // Final flush with retries; anything still failing is reported as an orphan (uploaded to Drive, no sheet row).
+      for (let i = 0; i < 3 && pending.length; i++) { await flush(); if (pending.length) await sleep(2000 * (i + 1)); }
+      if (pending.length) {
+        pending.forEach(p => report.orphans.push({ path: p.job.f.rel, imageId: p.imageId, actressId: p.job.actressId, driveFileId: p.driveFileId, note: "Uploaded to Drive but sheet row not written" }));
+        log(`${pending.length} file(s) are on Drive without a sheet row — see the report.`);
+      }
+      const bad = stats.failed || report.orphans.length;
+      setStatus("runStatus", `${cancelRequested ? "Stopped" : "Finished"}.\nUploaded: ${stats.done}\nSkipped (already done): ${stats.skipped}\nFailed: ${stats.failed}\nSheet rows added: ${stats.rows}` + (report.orphans.length ? `\nOrphaned Drive files (no sheet row): ${report.orphans.length}` : "") + (bad ? "\nDownload the report for details. Re-running skips what already succeeded." : ""), bad ? "bad" : "good");
+    } catch (e) {
+      setStatus("runStatus", e.message || String(e), "bad"); log("Stopped: " + (e.message || e));
+    } finally {
+      running = false; $("cancel").disabled = true; try { await wakeLock?.release(); } catch (_) {}
+      $("downloadReport").hidden = false; renderStats(); updateReady();
+    }
+  });
+
+  $("downloadReport").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify({ ...report, stats }, null, 2)], { type: "application/json" }), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `bulk-upload-report-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+})();
+</script>
+</body>
+</html>
