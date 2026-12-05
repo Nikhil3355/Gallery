@@ -1,193 +1,228 @@
 <!DOCTYPE html>
-<html lang="en">
-
+<html lang="en" data-theme="dark">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="referrer" content="no-referrer">
-    <title>My Gallery</title>
-    <link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#090a11">
+  <title>My Gallery</title>
+  <link rel="stylesheet" href="css/style.css">
 </head>
+<body class="locked">
 
-<body>
-    <section id="pinScreen" class="pin-screen">
-        <div class="pin-card">
-            <div class="pin-logo">◆</div>
-            <p class="eyebrow">PERSONAL COLLECTION</p>
-            <h1>Welcome back.</h1>
-            <p class="pin-description">Enter your 6-digit PIN to continue.</p>
-            <form id="pinForm"> <label for="pinInput">Your PIN</label> <input id="pinInput" type="password"
-                    inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="off"
-                    placeholder="••••••" required>
-                <p id="pinError" class="pin-error" role="alert"></p> <button type="submit" class="pin-submit">Unlock
-                    gallery</button>
-            </form>
-            <p class="pin-note">Your personal gallery</p>
-        </div>
-    </section>
-    <header class="site-header">
-        <a class="brand" href="./" aria-label="My Gallery home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><defs><linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="2" y="2" width="44" height="44" rx="15" fill="url(#brandGrad)"/><path d="M13 31V17h4l7 8 7-8h4v14h-5v-7l-6 6-6-6v7z" fill="white"/></svg></span><span>My Gallery</span></a>
-        <div class="header-actions">
-            <span class="status" id="connectionStatus">Sign in required</span>
-            <button type="button" id="googleSignInButton" class="theme-toggle">Sign in with Google</button>
-            <button type="button" id="themeToggle" class="theme-toggle" aria-label="Switch to light mode" title="Switch theme">☀️ Light</button>
-            <button type="button" id="lockGalleryButton" class="theme-toggle">Lock Gallery</button>
-        </div>
-    </header>
+  <!-- PIN screen -->
+  <section id="pinScreen" class="pin-screen">
+    <div class="pin-card">
+      <div class="pin-logo" aria-hidden="true">◆</div>
+      <p class="eyebrow">PERSONAL COLLECTION</p>
+      <h1>Welcome back.</h1>
+      <p class="muted">Enter your 6-digit PIN to continue.</p>
+      <form id="pinForm" autocomplete="off">
+        <label for="pinInput" class="visually-hidden">Your PIN</label>
+        <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" minlength="6" autocomplete="off" placeholder="••••••" required>
+        <p id="pinError" class="pin-error" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-block">Unlock gallery</button>
+      </form>
+    </div>
+  </section>
 
-    <nav class="main-tabs" aria-label="Main sections">
-        <button type="button" class="main-tab active" data-tab="gallery" aria-selected="true">Main Gallery</button>
-        <button type="button" class="main-tab" data-tab="favorites" aria-selected="false">♡ Favorites</button>
-        <button type="button" class="main-tab" data-tab="uploader" aria-selected="false">＋ Upload</button>
+  <!-- One slim sticky header (the only sticky bar) -->
+  <header class="topbar" id="topbar">
+    <a class="brand" href="./" aria-label="My Gallery home">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><defs><linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="2" y="2" width="44" height="44" rx="15" fill="url(#brandGrad)"/><path d="M13 31V17h4l7 8 7-8h4v14h-5v-7l-6 6-6-6v7z" fill="#fff"/></svg></span>
+      <span class="brand-name">My Gallery</span>
+    </a>
+
+    <nav class="tabs desktop-tabs" aria-label="Main sections">
+      <button type="button" class="tab active" data-tab="gallery" aria-selected="true">Gallery</button>
+      <button type="button" class="tab" data-tab="favorites" aria-selected="false">Favourites</button>
+      <button type="button" class="tab" data-tab="uploader" aria-selected="false">Upload</button>
     </nav>
 
-    <main class="container">
-      <section id="galleryTab" class="tab-panel active" data-panel="gallery">
-        <section class="welcome">
-            <p class="eyebrow">YOUR PERSONAL COLLECTION</p>
-            <h1>Every favourite.<br><span>Beautifully collected.</span></h1>
-            <p class="intro">
-                Your collection, organised your way. Browse, discover, and save the images and people you love.
-            </p>
+    <div class="top-actions">
+      <span class="conn" id="connectionStatus" data-state="off"><i class="dot"></i><span id="connectionLabel">Not connected</span></span>
+      <button type="button" id="googleSignInButton" class="btn btn-soft btn-sm">Sign in</button>
+      <button type="button" id="themeToggle" class="icon-btn" aria-label="Switch to light mode" title="Switch theme">☀️</button>
+      <button type="button" id="lockGalleryButton" class="icon-btn" aria-label="Lock gallery" title="Lock gallery">🔒</button>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- GALLERY -->
+    <section id="galleryTab" class="tab-panel active" data-panel="gallery">
+
+      <div id="galleryList">
+        <section class="hero">
+          <p class="eyebrow">YOUR PERSONAL COLLECTION</p>
+          <h1>Every favourite.<br><span class="grad-text">Beautifully collected.</span></h1>
+          <div class="hero-stats" id="heroStats" hidden>
+            <span class="chip"><b id="statActresses">0</b> actresses</span>
+            <span class="chip"><b id="statImages">0</b> photos</span>
+            <span class="chip"><b id="statFavorites">0</b> favourites</span>
+          </div>
         </section>
 
-      </section>
-
-      <section id="uploaderTab" class="tab-panel" data-panel="uploader" hidden>
-        <section class="upload-panel" aria-labelledby="uploadTitle">
-            <div class="upload-panel-heading">
-                <div>
-                    <p class="eyebrow">COLLECTION MANAGEMENT</p>
-                    <h2 id="uploadTitle">Upload images</h2>
-                    <p class="upload-help">Sign in with your Google account, choose an actress, and upload already-encrypted .enc files to your configured Drive folder. Files are stored with random filenames.</p>
-                </div>
-                <span class="upload-badge">PG02</span>
-            </div>
-            <form id="uploadForm" class="upload-form">
-                <label for="uploadActress">Actress</label>
-                <div class="upload-actress-row">
-                    <select id="uploadActress" name="actressId" required>
-                        <option value="">Load catalogue to choose an actress</option>
-                    </select>
-                    <button type="button" id="toggleNewActress" class="secondary-button">Add new actress</button>
-                </div>
-                <div id="newActressFields" class="new-actress-fields" hidden>
-                    <label for="newActressName">New actress name</label>
-                    <input id="newActressName" name="newActressName" type="text" maxlength="120" autocomplete="off" placeholder="Enter actress name">
-                </div>
-                <label for="encryptedFiles">Encrypted files (.enc)</label>
-                <input id="encryptedFiles" name="encryptedFiles" type="file" accept=".enc,application/octet-stream" multiple required>
-                <p class="field-help">Select encrypted files only. For large collections, uploads must be batched and resumable.</p>
-                <div class="upload-actions">
-                    <button type="submit" id="uploadSubmit" class="primary-button">Upload selected files</button>
-                    <button type="button" id="clearUpload" class="secondary-button">Clear selection</button>
-                </div>
-                <div id="uploadProgressWrap" class="upload-progress-wrap" hidden>
-                    <div class="upload-progress-meta"><span id="uploadStatus">Not started</span><span id="uploadPercent">0%</span></div>
-                    <progress id="uploadProgress" max="100" value="0"></progress>
-                </div>
-                <p id="uploadMessage" class="upload-message" role="status" aria-live="polite"></p>
-            </form>
-        </section>
-      </section>
-
-      <section id="galleryControls" class="tab-panel active" data-panel="gallery">
-        <section class="toolbar" aria-label="Gallery controls">
-            <label class="search-box">
-                <span aria-hidden="true">⌕</span>
-                <input id="searchInput" type="search" placeholder="Search actresses..." autocomplete="off">
-            </label>
+        <section class="controls" aria-label="Gallery controls">
+          <label class="search-box">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="searchInput" type="search" placeholder="Search actresses…" autocomplete="off">
+          </label>
+          <label class="visually-hidden" for="sortSelect">Sort actresses</label>
+          <select id="sortSelect" class="select" aria-label="Sort actresses">
+            <option value="most">Most images</option>
+            <option value="least">Least images</option>
+            <option value="viewed">Most viewed</option>
+            <option value="az">A–Z</option>
+            <option value="za">Z–A</option>
+            <option value="recent">Recently added</option>
+          </select>
+          <button type="button" id="refreshGalleryButton" class="btn btn-soft">↻ <span class="hide-sm">Refresh</span></button>
+          <span class="muted small" id="lastSynced">Not synced yet</span>
         </section>
 
-        <div class="gallery-toolbar-extra" id="galleryToolbarExtra">
-            <label class="visually-hidden" for="sortSelect">Sort actresses</label>
-            <select id="sortSelect" aria-label="Sort actresses">
-                <option value="most">Most Images</option>
-                <option value="least">Least Images</option>
-                <option value="viewed">Most Viewed</option>
-                <option value="favorites">Favourite Actresses</option>
-                <option value="az">A–Z</option>
-                <option value="za">Z–A</option>
-                <option value="recent">Recently Added</option>
-            </select>
-            <button type="button" id="refreshGalleryButton" class="secondary-button">↻ Refresh Gallery</button>
-            <span class="pager-info" id="lastSynced">Not synced yet</span>
-        </div>
-        <section id="actressDetail" hidden>
-            <div class="detail-heading">
-                <button type="button" class="back-button" id="backToActresses">← All actresses</button>
-                <div><h2 id="detailActressName">Actress</h2><p class="detail-subtitle" id="detailActressCount"></p></div>
-            </div>
-            <div class="detail-tools"><label for="photoFilter">Show photos</label><select id="photoFilter"><option value="all">All photos</option><option value="favorites">♡ Favorite photos</option></select></div>
-            <div class="gallery-message" id="detailMessage" role="status">Select an actress to load photos.</div>
-            <div id="photoGrid" class="photo-grid"></div>
-            <nav id="photoPager" class="pager" aria-label="Photo pages"></nav>
-        </section>
-        <nav class="alphabet" id="alphabet" aria-label="Filter alphabetically">
-            <button class="letter active" data-letter="ALL" type="button">All</button>
-            <button class="letter" data-letter="A" type="button">A</button>
-            <button class="letter" data-letter="B" type="button">B</button>
-            <button class="letter" data-letter="C" type="button">C</button>
-            <button class="letter" data-letter="D" type="button">D</button>
-            <button class="letter" data-letter="E" type="button">E</button>
-            <button class="letter" data-letter="F" type="button">F</button>
-            <button class="letter" data-letter="G" type="button">G</button>
-            <button class="letter" data-letter="H" type="button">H</button>
-            <button class="letter" data-letter="I" type="button">I</button>
-            <button class="letter" data-letter="J" type="button">J</button>
-            <button class="letter" data-letter="K" type="button">K</button>
-            <button class="letter" data-letter="L" type="button">L</button>
-            <button class="letter" data-letter="M" type="button">M</button>
-            <button class="letter" data-letter="N" type="button">N</button>
-            <button class="letter" data-letter="O" type="button">O</button>
-            <button class="letter" data-letter="P" type="button">P</button>
-            <button class="letter" data-letter="Q" type="button">Q</button>
-            <button class="letter" data-letter="R" type="button">R</button>
-            <button class="letter" data-letter="S" type="button">S</button>
-            <button class="letter" data-letter="T" type="button">T</button>
-            <button class="letter" data-letter="U" type="button">U</button>
-            <button class="letter" data-letter="V" type="button">V</button>
-            <button class="letter" data-letter="W" type="button">W</button>
-            <button class="letter" data-letter="X" type="button">X</button>
-            <button class="letter" data-letter="Y" type="button">Y</button>
-            <button class="letter" data-letter="Z" type="button">Z</button>
-        </nav>
+        <nav class="alphabet" id="alphabet" aria-label="Filter alphabetically"></nav>
 
         <section class="collection">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">THE COLLECTION</p>
-                    <h2>Actresses</h2>
-                </div>
-                <span id="resultCount">0 entries</span>
-            </div>
-
-            <div id="actressGrid" class="actress-grid">
-                <div class="empty-state">
-                    <span class="empty-icon" aria-hidden="true">◇</span>
-                    <h3>Your collection will appear here</h3>
-                    <p>Your gallery will appear here after you connect Google.</p>
-                </div>
-            </div>
-            <nav id="actressPager" class="pager" aria-label="Actress pages"></nav>
+          <div class="section-heading">
+            <h2>Actresses</h2>
+            <span class="muted" id="resultCount">0 entries</span>
+          </div>
+          <div id="actressGrid" class="card-grid"></div>
+          <nav id="actressPager" class="pager" aria-label="Actress pages"></nav>
         </section>
+      </div>
+
+      <section id="actressDetail" hidden>
+        <div class="detail-heading">
+          <button type="button" class="btn btn-soft" id="backToActresses">← Back</button>
+          <div class="detail-title">
+            <h2 id="detailActressName">Actress</h2>
+            <p class="muted" id="detailActressCount"></p>
+          </div>
+          <div class="segmented" role="group" aria-label="Show photos">
+            <button type="button" class="seg active" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="seg" data-filter="favorites" aria-pressed="false">♥ Favourites</button>
+          </div>
+        </div>
+        <div class="notice" id="detailMessage" role="status">Select an actress to load photos.</div>
+        <div id="photoGrid" class="photo-grid"></div>
+        <nav id="photoPager" class="pager" aria-label="Photo pages"></nav>
       </section>
-    </main>
-    <div id="imageViewer" class="image-viewer" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
-        <button type="button" class="viewer-close" id="viewerClose" aria-label="Close image viewer">✕</button>
-        <button type="button" class="viewer-nav viewer-prev" id="viewerPrev" aria-label="Previous image">‹</button>
-        <img id="viewerImage" alt="Selected gallery image">
-        <button type="button" class="viewer-nav viewer-next" id="viewerNext" aria-label="Next image">›</button>
-        <div class="viewer-caption" id="viewerCaption"></div>
+    </section>
+
+    <!-- FAVOURITES -->
+    <section id="favoritesTab" class="tab-panel" data-panel="favorites" hidden>
+      <div class="section-heading">
+        <div><p class="eyebrow">SAVED BY YOU</p><h2>Favourites</h2></div>
+      </div>
+      <div class="notice" id="favNotice" hidden></div>
+
+      <h3 class="subhead">Actresses <span class="muted small" id="favActressCount"></span></h3>
+      <div id="favActressGrid" class="card-grid"></div>
+      <p class="empty-line" id="favActressEmpty" hidden>No favourite actresses yet. Tap the heart on any card.</p>
+
+      <h3 class="subhead">Photos <span class="muted small" id="favPhotoCount"></span></h3>
+      <div id="favPhotoGrid" class="photo-grid"></div>
+      <p class="empty-line" id="favPhotoEmpty" hidden>No favourite photos yet. Tap the heart on any photo.</p>
+    </section>
+
+    <!-- UPLOAD -->
+    <section id="uploaderTab" class="tab-panel" data-panel="uploader" hidden>
+      <section class="panel" aria-labelledby="uploadTitle">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">COLLECTION MANAGEMENT</p>
+            <h2 id="uploadTitle">Upload images</h2>
+            <p class="muted">Sign in with Google, choose an actress, and upload already-encrypted <code>.enc</code> files to your Drive folder.</p>
+          </div>
+          <span class="badge">PG02</span>
+        </div>
+        <form id="uploadForm" class="upload-form">
+          <label for="uploadActress">Actress</label>
+          <div class="row">
+            <select id="uploadActress" name="actressId" class="select grow" required>
+              <option value="">Load catalogue to choose an actress</option>
+            </select>
+            <button type="button" id="toggleNewActress" class="btn btn-soft">Add new actress</button>
+          </div>
+          <div id="newActressFields" hidden>
+            <label for="newActressName">New actress name</label>
+            <input id="newActressName" name="newActressName" type="text" maxlength="120" autocomplete="off" placeholder="Enter actress name" class="input">
+          </div>
+          <label for="encryptedFiles">Encrypted files (.enc)</label>
+          <input id="encryptedFiles" name="encryptedFiles" type="file" accept=".enc,application/octet-stream" multiple required class="input">
+          <p class="muted small">Select encrypted files only. Files are stored with random names.</p>
+          <div class="row">
+            <button type="submit" id="uploadSubmit" class="btn btn-primary">Upload selected files</button>
+            <button type="button" id="clearUpload" class="btn btn-soft">Clear selection</button>
+          </div>
+          <div id="uploadProgressWrap" hidden>
+            <div class="progress-meta"><span id="uploadStatus">Not started</span><span id="uploadPercent">0%</span></div>
+            <progress id="uploadProgress" max="100" value="0"></progress>
+          </div>
+          <p id="uploadMessage" class="upload-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="panel bulk-promo">
+        <div>
+          <p class="eyebrow">BULK</p>
+          <h2>Encrypt &amp; upload a whole letter</h2>
+          <p class="muted">Pick a folder like <code>S</code> with many actress folders. It encrypts, uploads and catalogues everything in one run.</p>
+        </div>
+        <a class="btn btn-primary" href="bulk-uploader.html">Open bulk uploader</a>
+      </section>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>My Gallery</span><span>Personal collection</span>
+  </footer>
+
+  <!-- Bottom tabs (mobile only) -->
+  <nav class="bottom-tabs" aria-label="Main sections">
+    <button type="button" class="tab active" data-tab="gallery" aria-selected="true"><span class="tab-ico" aria-hidden="true">▦</span><span>Gallery</span></button>
+    <button type="button" class="tab" data-tab="favorites" aria-selected="false"><span class="tab-ico" aria-hidden="true">♥</span><span>Favourites</span></button>
+    <button type="button" class="tab" data-tab="uploader" aria-selected="false"><span class="tab-ico" aria-hidden="true">⇪</span><span>Upload</span></button>
+  </nav>
+
+  <!-- Image viewer -->
+  <div id="imageViewer" class="image-viewer" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+    <div class="viewer-top">
+      <div class="viewer-caption" id="viewerCaption"></div>
+      <div class="viewer-actions">
+        <button type="button" class="fav-btn viewer-fav" id="viewerFav" aria-pressed="false" aria-label="Add to favourites"></button>
+        <button type="button" class="icon-btn" id="viewerClose" aria-label="Close image viewer">✕</button>
+      </div>
     </div>
+    <button type="button" class="viewer-nav viewer-prev" id="viewerPrev" aria-label="Previous image">‹</button>
+    <div class="viewer-stage">
+      <div class="spinner" id="viewerSpinner" hidden></div>
+      <img id="viewerImage" alt="Selected gallery image">
+    </div>
+    <button type="button" class="viewer-nav viewer-next" id="viewerNext" aria-label="Next image">›</button>
+  </div>
 
-    <footer class="site-footer">
-        <span>My Gallery</span>
-        <span>Personal collection</span>
-    </footer>
+  <!-- Unlock (encryption password) modal -->
+  <div id="unlockModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="unlockTitle" hidden>
+    <form id="unlockForm" class="modal-card" autocomplete="off">
+      <div class="pin-logo" aria-hidden="true">🔐</div>
+      <h2 id="unlockTitle">Unlock your photos</h2>
+      <p class="muted" id="unlockHint">Enter your photo-encryption password. It stays in this tab only and is never saved.</p>
+      <label for="unlockPassword" class="visually-hidden">Encryption password</label>
+      <input id="unlockPassword" class="input" type="password" autocomplete="off" placeholder="Encryption password (12+ characters)">
+      <p class="pin-error" id="unlockError" role="alert"></p>
+      <div class="row end">
+        <button type="button" class="btn btn-soft" id="unlockCancel">Not now</button>
+        <button type="submit" class="btn btn-primary">Unlock</button>
+      </div>
+    </form>
+  </div>
 
-    <script src="js/api.js" defer></script>
-    <script src="js/app.js" defer></script>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="js/api.js" defer></script>
+  <script src="js/app.js" defer></script>
 </body>
-
 </html>

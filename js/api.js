@@ -165,60 +165,69 @@ const GalleryAPI = (() => {
   }
 
 
+  let favSheetId = null, favQueue = Promise.resolve();
+  const sheetsBase = () => `https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}`;
+
   async function ensureFavoritesSheet() {
-    const metaResponse = await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}?fields=sheets.properties(sheetId,title)`);
-    const meta = await metaResponse.json();
-    const sheets = meta.sheets || [];
-    const found = sheets.find(s => s.properties?.title === CONFIG.favoritesSheet);
-    if (!found) {
-      await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}:batchUpdate`, {
+    if (favSheetId !== null) return;               // checked once per session, not on every click
+    const meta = await (await googleFetch(`${sheetsBase()}?fields=sheets.properties(sheetId,title)`)).json();
+    let props = (meta.sheets || []).find(s => s.properties?.title === CONFIG.favoritesSheet)?.properties;
+    if (!props) {
+      const created = await (await googleFetch(`${sheetsBase()}:batchUpdate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requests: [{ addSheet: { properties: { title: CONFIG.favoritesSheet } } }] })
-      });
+      })).json();
+      props = created.replies?.[0]?.addSheet?.properties;
     }
+    if (!props) throw new Error("Could not create the Favorites sheet.");
     const range = encodeURIComponent(`${CONFIG.favoritesSheet}!A1:D1`);
-    const check = await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values/${range}`);
-    const values = (await check.json()).values || [];
+    const values = (await (await googleFetch(`${sheetsBase()}/values/${range}`)).json()).values || [];
     if (!values.length || !values[0].some(Boolean)) {
-      await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values/${range}?valueInputOption=RAW`, {
+      await googleFetch(`${sheetsBase()}/values/${range}?valueInputOption=RAW`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ values: [["ItemType", "ItemID", "ItemName", "DateAdded"]] })
       });
     }
+    favSheetId = props.sheetId;
+  }
+
+  // Reads the Favorites sheet once, keeping the true sheet row index of every entry (blank rows included).
+  async function readFavoriteRows() {
+    await ensureFavoritesSheet();
+    const range = encodeURIComponent(`${CONFIG.favoritesSheet}!A:D`);
+    const values = (await (await googleFetch(`${sheetsBase()}/values/${range}`)).json()).values || [];
+    let h = values.findIndex(r => r.map(normalizeHeader).includes("itemtype")); if (h < 0) h = 0;
+    const headers = (values[h] || []).map(v => String(v || "").trim());
+    const ti = colIndex(headers, ["ItemType"]), ii = colIndex(headers, ["ItemID"]), ni = colIndex(headers, ["ItemName"]);
+    if (ti < 0 || ii < 0) throw new Error("Favorites sheet headers are invalid.");
+    const items = [];
+    for (let i = h + 1; i < values.length; i++) {
+      const r = values[i] || [], type = String(r[ti] || ""), id = String(r[ii] || "");
+      if (type && id) items.push({ type, id, name: ni >= 0 ? String(r[ni] || "") : "", rowIndex: i });
+    }
+    return { headers, items };
   }
 
   async function getFavorites() {
-    await ensureFavoritesSheet();
-    const table = await getSheetTable(CONFIG.favoritesSheet);
-    const typeIndex = colIndex(table.headers, ["ItemType"]);
-    const idIndex = colIndex(table.headers, ["ItemID"]);
-    const nameIndex = colIndex(table.headers, ["ItemName"]);
-    if (typeIndex < 0 || idIndex < 0) throw new Error("Favorites sheet headers are invalid.");
-    return table.rows.map(row => ({ type: String(row[typeIndex] || ""), id: String(row[idIndex] || ""), name: nameIndex >= 0 ? String(row[nameIndex] || "") : "" }))
-      .filter(item => item.type && item.id);
+    const { items } = await readFavoriteRows();
+    return items.map(({ type, id, name }) => ({ type, id, name }));
   }
 
-  async function setFavorite(type, id, name, isFavorite) {
-    await ensureFavoritesSheet();
-    const table = await getSheetTable(CONFIG.favoritesSheet);
-    const typeIndex = colIndex(table.headers, ["ItemType"]), idIndex = colIndex(table.headers, ["ItemID"]);
-    const matchIndex = table.rows.findIndex(row => String(row[typeIndex] || "") === String(type) && String(row[idIndex] || "") === String(id));
-    if (isFavorite && matchIndex < 0) {
-      await appendRow(CONFIG.favoritesSheet, table.headers, { itemtype: type, itemid: String(id), itemname: String(name || ""), dateadded: dateStamp() });
-    } else if (!isFavorite && matchIndex >= 0) {
-      // Delete only the exact matching favourite row; leave every other sheet and record untouched.
-      const spreadsheetResponse = await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}?fields=sheets.properties(sheetId,title)`);
-      const spreadsheet = await spreadsheetResponse.json();
-      const sheet = (spreadsheet.sheets || []).find(s => s.properties?.title === CONFIG.favoritesSheet);
-      if (sheet) {
-        const startRowIndex = table.headerRow + matchIndex;
-        await googleFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}:batchUpdate`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ requests: [{ deleteDimension: { range: { sheetId: sheet.properties.sheetId, dimension: "ROWS", startIndex: startRowIndex, endIndex: startRowIndex + 1 } } }] })
-        });
+  // Writes are queued so quick taps can never race each other. One read + one write per tap.
+  function setFavorite(type, id, name, isFavorite) {
+    const run = async () => {
+      const { headers, items } = await readFavoriteRows();
+      const matches = items.filter(i => i.type === String(type) && i.id === String(id));
+      if (isFavorite) {
+        if (!matches.length) await appendRow(CONFIG.favoritesSheet, headers, { itemtype: type, itemid: String(id), itemname: String(name || ""), dateadded: dateStamp() });
+      } else if (matches.length) {
+        const requests = matches.map(m => m.rowIndex).sort((a, b) => b - a).map(r => ({
+          deleteDimension: { range: { sheetId: favSheetId, dimension: "ROWS", startIndex: r, endIndex: r + 1 } }
+        }));
+        await googleFetch(`${sheetsBase()}:batchUpdate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests }) });
       }
-    }
-    return getFavorites();
+    };
+    const p = favQueue.then(run, run); favQueue = p.catch(() => {}); return p;
   }
 
   async function getCatalogue() {
@@ -286,6 +295,35 @@ const GalleryAPI = (() => {
       dateAdded: idx.dateAdded >= 0 ? String(row[idx.dateAdded] || "") : ""
     })).filter(item => item.actressId === String(actressId) && item.driveFileId && item.encryptionVersion === "PG02")
       .sort((a,b) => String(a.dateAdded).localeCompare(String(b.dateAdded)));
+  }
+
+  // Used by the Favourites tab: look up photo records across all actresses by ImageID.
+  async function getImagesByIds(ids) {
+    const wanted = new Set((ids || []).map(String));
+    if (!imageRecordsCache || Date.now() - imageRecordsCacheAt > 60000) {
+      imageRecordsCache = await getSheetTable(CONFIG.imagesSheet);
+      imageRecordsCacheAt = Date.now();
+    }
+    const table = imageRecordsCache;
+    const idx = {
+      imageId: colIndex(table.headers, ["ImageID"]), actressId: colIndex(table.headers, ["ActressID"]),
+      driveFileId: colIndex(table.headers, ["DriveFileID"]), category: colIndex(table.headers, ["Category"]),
+      fileSize: colIndex(table.headers, ["FileSize"]), encryptionVersion: colIndex(table.headers, ["EncryptionVersion"]),
+      dateAdded: colIndex(table.headers, ["DateAdded"])
+    };
+    if (idx.actressId < 0 || idx.driveFileId < 0) throw new Error("Images sheet needs ActressID and DriveFileID columns.");
+    return table.rows.map((row, n) => {
+      const actressId = String(row[idx.actressId] || "");
+      return {
+        id: idx.imageId >= 0 ? String(row[idx.imageId] || `${actressId}-${n}`) : `${actressId}-${n}`,
+        actressId, driveFileId: String(row[idx.driveFileId] || ""),
+        category: idx.category >= 0 ? String(row[idx.category] || "Photo") : "Photo",
+        fileSize: idx.fileSize >= 0 ? Number(row[idx.fileSize] || 0) : 0,
+        encryptionVersion: idx.encryptionVersion >= 0 ? String(row[idx.encryptionVersion] || "PG02") : "PG02",
+        dateAdded: idx.dateAdded >= 0 ? String(row[idx.dateAdded] || "") : ""
+      };
+    }).filter(item => wanted.has(item.id) && item.driveFileId && item.encryptionVersion === "PG02")
+      .sort((a, b) => String(a.dateAdded).localeCompare(String(b.dateAdded)));
   }
 
   async function getEncryptedFile(driveFileId) {
@@ -379,7 +417,7 @@ const GalleryAPI = (() => {
     return completed;
   }
 
-  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
+  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
 })();
 
 window.GalleryAPI = GalleryAPI;

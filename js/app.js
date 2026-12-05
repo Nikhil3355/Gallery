@@ -1,100 +1,245 @@
 "use strict";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const $ = (id) => document.getElementById(id);
-  const searchInput = $("searchInput"), alphabet = $("alphabet"), actressGrid = $("actressGrid"), resultCount = $("resultCount");
-  const connectionStatus = $("connectionStatus"), uploadForm = $("uploadForm"), uploadActress = $("uploadActress");
-  const toggleNewActress = $("toggleNewActress"), newActressFields = $("newActressFields"), newActressName = $("newActressName");
-  const encryptedFiles = $("encryptedFiles"), clearUpload = $("clearUpload"), uploadMessage = $("uploadMessage");
-  const uploadProgressWrap = $("uploadProgressWrap"), themeToggle = $("themeToggle"), googleSignInButton = $("googleSignInButton");
-  const uploadSubmit = $("uploadSubmit"), uploadStatus = $("uploadStatus"), uploadPercent = $("uploadPercent"), uploadProgress = $("uploadProgress");
+  const $ = id => document.getElementById(id);
+  const API = () => window.GalleryAPI;
+  const signedIn = () => !!API()?.isSignedIn();
+  const DEMO_PIN = "123456", PAGE_SIZE = 24, PHOTO_PAGE_SIZE = 30, MAX_PARALLEL = 4;
+  const HEART_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+
+  /* ---------- tiny helpers ---------- */
+  function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  const hex = u8 => Array.from(u8, b => b.toString(16).padStart(2, "0")).join("");
+  const coded = (msg, code) => { const e = new Error(msg); e.code = code; return e; };
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const fk = (type, id) => `${type}:${id}`;
+
+  const toastBox = $("toasts");
+  function toast(message, type = "info", ms = 4200) {
+    const t = el("div", `toast ${type}`, message); toastBox.appendChild(t);
+    requestAnimationFrame(() => t.classList.add("show"));
+    setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, ms);
+  }
+
+  /* ---------- element refs ---------- */
   const pinScreen = $("pinScreen"), pinForm = $("pinForm"), pinInput = $("pinInput"), pinError = $("pinError");
-  const sortSelect = $("sortSelect"), actressPager = $("actressPager"), detail = $("actressDetail"), backToActresses = $("backToActresses");
-  const refreshGalleryButton = $("refreshGalleryButton"), lastSynced = $("lastSynced"), lockGalleryButton = $("lockGalleryButton");
-  const photoGrid = $("photoGrid"), photoPager = $("photoPager"), detailMessage = $("detailMessage"), detailActressName = $("detailActressName"), detailActressCount = $("detailActressCount"), photoFilter = $("photoFilter");
-  const viewer = $("imageViewer"), viewerImage = $("viewerImage"), viewerCaption = $("viewerCaption");
-  const PAGE_SIZE = 24, PHOTO_PAGE_SIZE = 30, DEMO_PIN = "123456";
-  let selectedLetter = "ALL", actresses = [], actressPage = 1, selectedActress = null, photoRecords = [], photoPage = 1, viewerIndex = 0;
-  const imageUrlCache = new Map(), coverUrlCache = new Map();
-  let favoriteKeys = new Set();
-  let favoritesLoaded = false;
-  let viewCounts = {};
-  try { viewCounts = JSON.parse(localStorage.getItem("gallery-view-counts") || "{}"); } catch (_) { viewCounts = {}; }
+  const topbar = $("topbar"), connectionStatus = $("connectionStatus"), connectionLabel = $("connectionLabel");
+  const googleBtn = $("googleSignInButton"), themeToggle = $("themeToggle"), lockBtn = $("lockGalleryButton");
+  const galleryList = $("galleryList"), detail = $("actressDetail");
+  const searchInput = $("searchInput"), sortSelect = $("sortSelect"), alphabet = $("alphabet");
+  const actressGrid = $("actressGrid"), actressPager = $("actressPager"), resultCount = $("resultCount"), lastSynced = $("lastSynced");
+  const photoGrid = $("photoGrid"), photoPager = $("photoPager"), detailMessage = $("detailMessage");
+  const viewer = $("imageViewer"), viewerImage = $("viewerImage"), viewerCaption = $("viewerCaption"), viewerSpinner = $("viewerSpinner"), viewerFav = $("viewerFav");
+  const viewerPrev = $("viewerPrev"), viewerNext = $("viewerNext");
+  const unlockModal = $("unlockModal"), unlockForm = $("unlockForm"), unlockInput = $("unlockPassword"), unlockError = $("unlockError"), unlockHint = $("unlockHint");
+  const UNLOCK_HINT = unlockHint.textContent;
+
+  /* ---------- state ---------- */
+  let actresses = [], actressPage = 1, selectedLetter = "ALL";
+  let selectedActress = null, photoRecords = [], photoPage = 1, photoFilter = "all";
+  let detailOpen = false, detailOrigin = "gallery", currentTab = "gallery";
+  let favoriteItems = new Map();          // "type:id" -> {type,id,name}
+  let viewCounts = {}; try { viewCounts = JSON.parse(localStorage.getItem("gallery-view-counts") || "{}"); } catch (_) {}
   const viewedKey = id => `actress:${String(id)}`;
-  const favoriteKey = (type, id) => `${type}:${String(id)}`;
   function markViewed(key) { viewCounts[key] = (Number(viewCounts[key]) || 0) + 1; try { localStorage.setItem("gallery-view-counts", JSON.stringify(viewCounts)); } catch (_) {} }
+  const actressById = id => actresses.find(a => String(a.id) === String(id));
+  const actressName = id => actressById(id)?.name || "Photo";
+  const photoLabel = r => `${actressName(r.actressId)} · photo`;
 
-  const tabButtons = [...document.querySelectorAll(".main-tab[data-tab]")];
-  const galleryPanels = [...document.querySelectorAll('[data-panel="gallery"]')], uploaderPanel = document.querySelector('[data-panel="uploader"]');
-  tabButtons.forEach(button => button.addEventListener("click", () => {
-    let target = button.dataset.tab;
-    if (target === "favorites") { target = "gallery"; if (sortSelect) sortSelect.value = "favorites"; actressPage = 1; renderActresses(); }
-    else if (target === "gallery" && sortSelect?.value === "favorites") sortSelect.value = "most";
-    tabButtons.forEach(item => { const active = item === button || (button.dataset.tab === "favorites" && item.dataset.tab === "favorites"); item.classList.toggle("active", active); item.setAttribute("aria-selected", String(active)); });
-    galleryPanels.forEach(panel => { panel.hidden = target !== "gallery"; panel.classList.toggle("active", target === "gallery"); });
-    if (uploaderPanel) { uploaderPanel.hidden = target !== "uploader"; uploaderPanel.classList.toggle("active", target === "uploader"); }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }));
-
+  /* ---------- theme ---------- */
   function setTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    const light = theme === "light";
-    if (themeToggle) { themeToggle.textContent = light ? "🌙 Dark" : "☀️ Light"; themeToggle.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode"); themeToggle.title = light ? "Switch to dark mode" : "Switch to light mode"; }
+    document.documentElement.dataset.theme = theme; const light = theme === "light";
+    themeToggle.textContent = light ? "🌙" : "☀️";
+    themeToggle.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f3f4fa" : "#090a11");
     try { localStorage.setItem("gallery-theme", theme); } catch (_) {}
   }
   let savedTheme = "dark"; try { savedTheme = localStorage.getItem("gallery-theme") || "dark"; } catch (_) {}
   setTheme(savedTheme === "light" ? "light" : "dark");
-  themeToggle?.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
+  themeToggle.addEventListener("click", () => setTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
 
-  function setUploadMessage(message, type = "") { if (uploadMessage) { uploadMessage.textContent = message; uploadMessage.className = `upload-message ${type}`.trim(); } }
-  function populateUploadActresses() {
-    if (!uploadActress) return;
-    const old = uploadActress.value; uploadActress.replaceChildren();
-    const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = actresses.length ? "Choose an actress" : "Catalogue not loaded yet"; uploadActress.appendChild(placeholder);
-    actresses.forEach(a => { const o = document.createElement("option"); o.value = a.id || a.name; o.textContent = a.name; uploadActress.appendChild(o); });
-    if (old) uploadActress.value = old;
+  /* ---------- PIN screen ---------- */
+  function unlockUi() { pinScreen.hidden = true; document.body.classList.remove("locked"); }
+  function lockUi() { pinScreen.hidden = false; document.body.classList.add("locked"); pinInput.value = ""; pinError.textContent = ""; pinInput.focus(); }
+  let pinOk = false; try { pinOk = sessionStorage.getItem("gallery-pin-ok") === "1"; } catch (_) {}
+  if (pinOk) unlockUi(); else lockUi();
+  pinForm.addEventListener("submit", e => {
+    e.preventDefault();
+    if (pinInput.value === DEMO_PIN) { try { sessionStorage.setItem("gallery-pin-ok", "1"); } catch (_) {} unlockUi(); }
+    else { pinError.textContent = "Incorrect PIN. Please try again."; pinInput.value = ""; pinInput.focus(); }
+  });
+  lockBtn.addEventListener("click", () => { try { sessionStorage.removeItem("gallery-pin-ok"); } catch (_) {} if (viewerOpen) closeViewer(); lockUi(); });
+
+  /* ---------- connection status ---------- */
+  let everSignedIn = false, lastConn = null;
+  function updateConnection() {
+    const on = signedIn(); if (on) everSignedIn = true;
+    const state = on ? "on" : everSignedIn ? "expired" : "off";
+    if (state === lastConn) return; lastConn = state;
+    connectionStatus.dataset.state = state;
+    connectionLabel.textContent = { on: "Connected", expired: "Session expired", off: "Not connected" }[state];
+    googleBtn.textContent = on ? "Connected ✓" : state === "expired" ? "Reconnect" : "Sign in";
+    if (state === "expired") toast("Your Google session expired. Tap Reconnect to continue.", "error", 6000);
   }
+  setInterval(updateConnection, 15000);
 
+  /* ---------- encryption password + key cache ---------- */
+  let password = "", decryptOk = 0, decryptFail = 0;
+  const keyCache = new Map();
+  function setPassword(v) { password = v; keyCache.clear(); decryptOk = 0; decryptFail = 0; }
+  let unlockPending = null, unlockResolve = null;
+  function askPassword(hint) {
+    if (unlockPending) return unlockPending;
+    unlockHint.textContent = hint || UNLOCK_HINT; unlockInput.value = ""; unlockError.textContent = ""; unlockModal.hidden = false;
+    setTimeout(() => unlockInput.focus(), 40);
+    unlockPending = new Promise(res => { unlockResolve = res; });
+    return unlockPending;
+  }
+  function finishUnlock(ok) { unlockModal.hidden = true; const r = unlockResolve; unlockPending = null; unlockResolve = null; r && r(ok); }
+  unlockForm.addEventListener("submit", e => {
+    e.preventDefault(); const v = unlockInput.value;
+    if (v.length < 12) { unlockError.textContent = "The encryption password must contain at least 12 characters."; return; }
+    setPassword(v); unlockInput.value = ""; finishUnlock(true);
+  });
+  $("unlockCancel").addEventListener("click", () => finishUnlock(false));
+  async function ensurePassword() { if (password) return true; const ok = await askPassword(); if (ok) refreshViews(); return ok; }
+
+  function getKey(salt) {
+    const id = hex(salt);
+    if (!keyCache.has(id)) {
+      const pw = password;
+      const p = (async () => {
+        const mat = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+        return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" }, mat, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      })();
+      p.catch(() => keyCache.delete(id)); keyCache.set(id, p);
+    }
+    return keyCache.get(id);
+  }
   async function decryptPG02(buffer) {
     const bytes = new Uint8Array(buffer);
-    if (bytes.length < 48) throw new Error("Encrypted file is too short to be PG02.");
-    if (new TextDecoder().decode(bytes.slice(0, 4)) !== "PG02") throw new Error("PG02 marker was not found.");
+    if (bytes.length < 48) throw coded("Encrypted file is too short to be PG02.", "FORMAT");
+    if (new TextDecoder().decode(bytes.slice(0, 4)) !== "PG02") throw coded("PG02 marker was not found.", "FORMAT");
     const salt = bytes.slice(4, 20), iv = bytes.slice(20, 32), ciphertext = bytes.slice(32);
-    const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(windowGalleryPassword), "PBKDF2", false, ["deriveKey"]);
-    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" }, material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-    return new Blob([plain]);
+    const key = await getKey(salt);            // derived once per salt, not once per image
+    try { const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext); decryptOk++; return new Blob([plain]); }
+    catch (_) { decryptFail++; if (decryptOk === 0 && decryptFail >= 2) handleWrongPassword(); throw coded("Wrong password or damaged file.", "DECRYPT"); }
   }
-  let windowGalleryPassword = "";
-  async function getDecryptedUrl(record, forCover = false) {
-    const cache = forCover ? coverUrlCache : imageUrlCache;
-    if (cache.has(record.driveFileId)) return cache.get(record.driveFileId);
-    if (!windowGalleryPassword) throw new Error("Enter your encryption password to view images.");
-    const encrypted = await window.GalleryAPI.getEncryptedFile(record.driveFileId);
-    const blob = await decryptPG02(encrypted);
-    const url = URL.createObjectURL(blob); cache.set(record.driveFileId, url); return url;
+  function handleWrongPassword() {
+    if (!password) return; setPassword("");
+    askPassword("That password didn't open your photos. Please try again.").then(ok => ok && refreshViews());
   }
-  function revokeCache(cache) { for (const url of cache.values()) URL.revokeObjectURL(url); cache.clear(); }
 
+  /* ---------- decrypted image cache + download queue ---------- */
+  const urlCache = new Map(), queue = []; let active = 0;
+  function pump() { while (active < MAX_PARALLEL && queue.length) { const j = queue.shift(); active++; j.fn().then(j.res, j.rej).finally(() => { active--; pump(); }); } }
+  const limited = fn => new Promise((res, rej) => { queue.push({ fn, res, rej }); pump(); });
+  function getImageUrl(record, priority = false) {
+    const id = record.driveFileId; if (urlCache.has(id)) return urlCache.get(id);
+    const run = async () => {
+      if (!password) throw coded("Locked", "LOCKED");
+      const enc = await API().getEncryptedFile(id); const blob = await decryptPG02(enc); return URL.createObjectURL(blob);
+    };
+    const p = priority ? run() : limited(run);
+    urlCache.set(id, p); p.catch(() => urlCache.delete(id)); return p;
+  }
+  const friendlyError = e => e.code === "LOCKED" ? "Locked · tap to unlock" : e.code === "DECRYPT" ? "Wrong password" : (e.message || "Could not load").slice(0, 80);
+
+  /* ---------- favourites ---------- */
+  function setFavButtonState(btn, on) {
+    btn.setAttribute("aria-pressed", String(on));
+    btn.setAttribute("aria-label", on ? "Remove from favourites" : "Add to favourites");
+  }
+  function syncFavButtons(key) {
+    const on = favoriteItems.has(key);
+    document.querySelectorAll(".fav-btn").forEach(b => { if (b.dataset.favKey === key) setFavButtonState(b, on); });
+  }
+  function makeFavButton(type, id, name) {
+    const b = el("button", "fav-btn"); b.type = "button"; b.dataset.favKey = fk(type, id); b.innerHTML = HEART_SVG;
+    setFavButtonState(b, favoriteItems.has(b.dataset.favKey));
+    b.addEventListener("click", e => { e.stopPropagation(); toggleFavorite(type, id, name); });
+    return b;
+  }
+  const favPending = new Set();
+  async function toggleFavorite(type, id, name) {
+    if (!signedIn()) { toast("Sign in with Google to save favourites.", "error"); return; }
+    const key = fk(type, id); if (favPending.has(key)) return; favPending.add(key);
+    const prev = favoriteItems.get(key), was = !!prev;
+    if (was) favoriteItems.delete(key); else favoriteItems.set(key, { type, id: String(id), name: name || "" });
+    syncFavButtons(key); afterFavChange();                 // instant feedback
+    try { await API().setFavorite(type, String(id), name || "", !was); }
+    catch (e) {                                             // roll back and tell the user why
+      if (was) favoriteItems.set(key, prev); else favoriteItems.delete(key);
+      syncFavButtons(key); afterFavChange();
+      toast(`Couldn't save favourite: ${e.message || e}`, "error", 6500);
+    } finally { favPending.delete(key); }
+  }
+  function afterFavChange() {
+    updateStats();
+    if (currentTab === "favorites" && !detailOpen) renderFavorites();
+    if (detailOpen && photoFilter === "favorites") renderPhotos();
+  }
+  async function loadFavorites() {
+    const items = await API().getFavorites();
+    favoriteItems = new Map(items.map(i => [fk(i.type, i.id), i]));
+  }
+
+  /* ---------- catalogue ---------- */
+  async function refreshCatalogue(announce = true) {
+    if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
+    $("refreshGalleryButton").disabled = true; lastSynced.textContent = "Syncing…";
+    try {
+      const [cat] = await Promise.all([API().getCatalogue(), loadFavorites().catch(e => toast(`Favourites unavailable: ${e.message}`, "error", 6000))]);
+      actresses = cat; lastSynced.textContent = `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      renderActresses(); populateUploadActresses(); updateStats(); if (currentTab === "favorites") renderFavorites();
+      if (announce) toast(`Loaded ${actresses.length} actresses.`, "success", 2500);
+    } catch (e) { lastSynced.textContent = "Sync failed"; toast(`Could not load gallery: ${e.message}`, "error", 6500); }
+    finally { $("refreshGalleryButton").disabled = false; updateConnection(); }
+  }
+  function updateStats() {
+    $("heroStats").hidden = !actresses.length;
+    $("statActresses").textContent = actresses.length.toLocaleString();
+    $("statImages").textContent = actresses.reduce((s, a) => s + (Number(a.imageCount) || 0), 0).toLocaleString();
+    $("statFavorites").textContent = favoriteItems.size.toLocaleString();
+  }
+  googleBtn.addEventListener("click", async () => {
+    googleBtn.disabled = true;
+    try { await API().signIn(); updateConnection(); await refreshCatalogue(false); if (!password) await ensurePassword(); }
+    catch (e) { toast(`Sign-in failed: ${e.message || e}`, "error", 6000); }
+    finally { googleBtn.disabled = false; }
+  });
+  $("refreshGalleryButton").addEventListener("click", () => refreshCatalogue(true));
+  function refreshViews() { if (!detailOpen) renderActresses(); else renderPhotos(); if (currentTab === "favorites") renderFavorites(); }
+
+  /* ---------- pager ---------- */
   function createPager(container, page, pageCount, onPage) {
     container.replaceChildren(); if (pageCount <= 1) return;
-    const add = (label, target, disabled = false, active = false) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.disabled = disabled; if (active) b.classList.add("active"); b.addEventListener("click", () => onPage(target)); container.appendChild(b); };
-    add("Previous", page - 1, page <= 1);
-    let pages = new Set([1, pageCount, page - 1, page, page + 1]);
-    [...pages].filter(n => n >= 1 && n <= pageCount).sort((a,b)=>a-b).forEach((n, i, arr) => { if (i && n - arr[i-1] > 1) { const dots = document.createElement("span"); dots.className = "pager-info"; dots.textContent = "…"; container.appendChild(dots); } add(String(n), n, false, n === page); });
-    add("Next", page + 1, page >= pageCount);
-    const info = document.createElement("span"); info.className = "pager-info"; info.textContent = `Page ${page} of ${pageCount}`; container.appendChild(info);
+    const add = (label, target, disabled = false, active = false) => { const b = el("button", active ? "active" : "", label); b.type = "button"; b.disabled = disabled; b.addEventListener("click", () => onPage(target)); container.appendChild(b); };
+    add("‹", page - 1, page <= 1);
+    const pages = [...new Set([1, pageCount, page - 1, page, page + 1])].filter(n => n >= 1 && n <= pageCount).sort((a, b) => a - b);
+    pages.forEach((n, i) => { if (i && n - pages[i - 1] > 1) container.appendChild(el("span", "pager-info", "…")); add(String(n), n, false, n === page); });
+    add("›", page + 1, page >= pageCount);
   }
 
+  /* ---------- actress list ---------- */
+  ["ALL", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].forEach(l => {
+    const b = el("button", "letter" + (l === "ALL" ? " active" : ""), l === "ALL" ? "All" : l); b.type = "button"; b.dataset.letter = l; alphabet.appendChild(b);
+  });
+  alphabet.addEventListener("click", e => {
+    const b = e.target.closest("button[data-letter]"); if (!b) return;
+    selectedLetter = b.dataset.letter; actressPage = 1;
+    alphabet.querySelectorAll(".letter").forEach(x => x.classList.toggle("active", x === b)); renderActresses();
+  });
+  searchInput.addEventListener("input", debounce(() => { actressPage = 1; renderActresses(); }, 120));
+  sortSelect.addEventListener("change", () => { actressPage = 1; renderActresses(); });
+
   function filteredSortedActresses() {
-    const query = searchInput.value.trim().toLocaleLowerCase();
-    const sort = sortSelect?.value || "most";
-    const rows = actresses.filter(a => a.name.toLocaleLowerCase().includes(query) && (selectedLetter === "ALL" || a.name.toLocaleUpperCase().startsWith(selectedLetter)) && (sort !== "favorites" || favoriteKeys.has(favoriteKey("actress", a.id))));
-    rows.sort((a,b) => {
+    const q = searchInput.value.trim().toLocaleLowerCase(), sort = sortSelect.value;
+    const rows = actresses.filter(a => a.name.toLocaleLowerCase().includes(q) && (selectedLetter === "ALL" || a.name.toLocaleUpperCase().startsWith(selectedLetter)));
+    rows.sort((a, b) => {
       if (sort === "most") return b.imageCount - a.imageCount || a.name.localeCompare(b.name);
-      if (sort === "viewed") return (Number(viewCounts[viewedKey(b.id)]) || 0) - (Number(viewCounts[viewedKey(a.id)]) || 0) || a.name.localeCompare(b.name);
-      if (sort === "favorites") return a.name.localeCompare(b.name);
       if (sort === "least") return a.imageCount - b.imageCount || a.name.localeCompare(b.name);
+      if (sort === "viewed") return (Number(viewCounts[viewedKey(b.id)]) || 0) - (Number(viewCounts[viewedKey(a.id)]) || 0) || a.name.localeCompare(b.name);
       if (sort === "za") return b.name.localeCompare(a.name);
       if (sort === "recent") return String(b.dateAdded || "").localeCompare(String(a.dateAdded || "")) || a.name.localeCompare(b.name);
       return a.name.localeCompare(b.name);
@@ -102,212 +247,239 @@ document.addEventListener("DOMContentLoaded", () => {
     return rows;
   }
 
-  function renderActresses() {
-    if (detail && !detail.hidden) { detail.hidden = true; actressGrid.closest(".collection").hidden = false; }
-    const filtered = filteredSortedActresses();
-    resultCount.textContent = `${filtered.length.toLocaleString()} ${filtered.length === 1 ? "entry" : "entries"}`;
-    populateUploadActresses(); actressGrid.replaceChildren();
-    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)); actressPage = Math.min(actressPage, pageCount);
-    const pageRows = filtered.slice((actressPage - 1) * PAGE_SIZE, actressPage * PAGE_SIZE);
-    if (!pageRows.length) {
-      const empty = document.createElement("div"); empty.className = "empty-state";
-      const h = document.createElement("h3"); h.textContent = actresses.length ? "No matching actresses" : "Sign in to load your gallery";
-      const p = document.createElement("p"); p.textContent = actresses.length ? "Try another name or letter." : "Use Sign in with Google to load your collection."; empty.append(h,p); actressGrid.appendChild(empty);
+  function createActressCard(a) {
+    const card = el("article", "actress-card"); card.tabIndex = 0; card.setAttribute("role", "button");
+    card.setAttribute("aria-label", `Open ${a.name}, ${a.imageCount} images`); card.dataset.actressId = a.id;
+    const media = el("div", "card-media");
+    media.appendChild(el("span", "cover-placeholder", a.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join("")));
+    const info = el("div", "card-info"); info.append(el("h3", "", a.name), el("p", "", `${Number(a.imageCount) || 0} images`));
+    if (a.instagramURL) {
+      const ig = el("a", "actress-instagram-link"); ig.href = a.instagramURL; ig.target = "_blank"; ig.rel = "noopener noreferrer";
+      ig.setAttribute("aria-label", `Open ${a.name}'s Instagram profile in a new tab`); ig.addEventListener("click", e => e.stopPropagation());
+      ig.append(el("span", "", "◎"), el("span", "", a.instagramUsername ? `@${a.instagramUsername}` : "Instagram")); info.appendChild(ig);
     }
-    pageRows.forEach(a => {
-      const card = document.createElement("article"); card.className = "actress-card"; card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", `Open ${a.name}, ${a.imageCount} images`);
-      const preview = document.createElement("div"); preview.className = "actress-preview";
-      const initials = a.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
-      const placeholder = document.createElement("span"); placeholder.className = "cover-placeholder"; placeholder.textContent = initials; preview.appendChild(placeholder);
-      const fav = document.createElement("button"); fav.type = "button"; fav.className = "favorite-toggle"; fav.textContent = favoriteKeys.has(favoriteKey("actress", a.id)) ? "★" : "☆"; fav.setAttribute("aria-label", favoriteKeys.has(favoriteKey("actress", a.id)) ? `Remove ${a.name} from favourites` : `Add ${a.name} to favourites`); fav.setAttribute("aria-pressed", String(favoriteKeys.has(favoriteKey("actress", a.id)))); fav.addEventListener("click", async e => { e.stopPropagation(); await toggleFavorite("actress", a.id, a.name, fav); }); card.appendChild(fav);
-      const details = document.createElement("div"); details.className = "actress-details";
-      const name = document.createElement("h3"); name.textContent = a.name;
-      const count = document.createElement("p"); count.textContent = `${Number(a.imageCount)||0} images`; details.append(name,count);
-      if (a.instagramURL) {
-        const instagram = document.createElement("a");
-        instagram.className = "actress-instagram-link";
-        instagram.href = a.instagramURL;
-        instagram.target = "_blank";
-        instagram.rel = "noopener noreferrer";
-        instagram.setAttribute("aria-label", `Open ${a.name}'s Instagram profile in a new tab`);
-        instagram.addEventListener("click", event => event.stopPropagation());
-        const icon = document.createElement("span");
-        icon.className = "instagram-glyph";
-        icon.setAttribute("aria-hidden", "true");
-        icon.textContent = "◎";
-        const label = document.createElement("span");
-        label.textContent = a.instagramUsername ? `@${a.instagramUsername}` : "Instagram profile";
-        instagram.append(icon, label);
-        details.appendChild(instagram);
-      }
-      card.append(preview,details);
-      const open = () => openActress(a); card.addEventListener("click", open); card.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }); actressGrid.appendChild(card);
-      // Covers load only when the card enters view. Requires an authenticated session and the password.
-      card.dataset.actressId = a.id;
-    });
-    createPager(actressPager, actressPage, pageCount, p => { actressPage = p; renderActresses(); window.scrollTo({top: 0, behavior: "smooth"}); });
-    loadVisibleCovers();
+    card.append(media, el("div", "card-shade"), makeFavButton("actress", a.id, a.name), info);
+    if (!password) card.appendChild(el("span", "card-lock", "🔒 Locked"));
+    card.addEventListener("click", () => openActress(a));
+    card.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActress(a); } });
+    return card;
   }
 
-  let coverObserver = null;
-  function loadVisibleCovers() {
-    coverObserver?.disconnect();
-    if (!window.GalleryAPI?.isSignedIn() || !windowGalleryPassword) return;
-    const cards = [...actressGrid.querySelectorAll(".actress-card")];
+  const coverObservers = new Map();
+  function observeCovers(container) {
+    coverObservers.get(container)?.disconnect(); coverObservers.delete(container);
+    if (!signedIn() || !password) return;
+    const cards = [...container.querySelectorAll(".actress-card")];
     const load = async card => {
       if (card.dataset.coverLoaded) return; card.dataset.coverLoaded = "1";
-      const a = actresses.find(x => String(x.id) === String(card.dataset.actressId)); if (!a || !a.imageCount) return;
-      const preview = card.querySelector(".actress-preview");
+      const a = actressById(card.dataset.actressId); if (!a || !a.imageCount) return;
+      const media = card.querySelector(".card-media");
       try {
-        const records = await window.GalleryAPI.getImagesForActress(a.id); if (!records.length) return;
-        const url = await getDecryptedUrl(records[0], true); const img = document.createElement("img"); img.alt = `${a.name} cover`; img.loading = "lazy"; img.src = url; preview.replaceChildren(img);
-      } catch (err) { const note = document.createElement("span"); note.className = "cover-loading"; note.textContent = err.message.includes("password") ? "Unlock images" : "Cover unavailable"; preview.replaceChildren(note); }
+        const records = await API().getImagesForActress(a.id); if (!records.length) return;
+        const url = await getImageUrl(records[0]);
+        const img = new Image(); img.alt = `${a.name} cover`; img.decoding = "async"; img.className = "fade-in"; img.onload = () => img.classList.add("loaded"); img.src = url; media.appendChild(img);
+      } catch (_) { /* placeholder stays */ }
     };
     if ("IntersectionObserver" in window) {
-      coverObserver = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { coverObserver.unobserve(entry.target); load(entry.target); } }), { rootMargin: "180px" });
-      cards.forEach(card => coverObserver.observe(card));
+      const obs = new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { obs.unobserve(en.target); load(en.target); } }), { rootMargin: "240px" });
+      cards.forEach(c => obs.observe(c)); coverObservers.set(container, obs);
     } else cards.forEach(load);
   }
 
+  function renderActresses() {
+    const filtered = filteredSortedActresses();
+    resultCount.textContent = `${filtered.length.toLocaleString()} ${filtered.length === 1 ? "entry" : "entries"}`;
+    actressGrid.replaceChildren();
+    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)); actressPage = Math.min(actressPage, pageCount);
+    const rows = filtered.slice((actressPage - 1) * PAGE_SIZE, actressPage * PAGE_SIZE);
+    if (!rows.length) {
+      const msg = actresses.length ? "No matching actresses. Try another name or letter." : signedIn() ? "Loading your collection…" : "Sign in with Google to load your collection.";
+      const box = el("div", "empty-line", msg); box.style.gridColumn = "1 / -1"; actressGrid.appendChild(box);
+    }
+    rows.forEach(a => actressGrid.appendChild(createActressCard(a)));
+    createPager(actressPager, actressPage, pageCount, p => { actressPage = p; renderActresses(); window.scrollTo({ top: 0 }); });
+    observeCovers(actressGrid);
+  }
+
+  /* ---------- actress detail ---------- */
+  let detailPushed = false, viewerPushed = false, ignorePop = 0;
   async function openActress(actress) {
     markViewed(viewedKey(actress.id));
-    if (!window.GalleryAPI?.isSignedIn()) { alert("Please sign in with Google first."); return; }
-    if (!windowGalleryPassword) {
-      const pw = window.prompt("Enter your photo-encryption password. It will be used in this tab only and will not be saved.");
-      if (pw === null || !pw) return;
-      if (pw.length < 12) { alert("The encryption password must contain at least 12 characters."); return; }
-      windowGalleryPassword = pw;
-    }
-    selectedActress = actress; photoPage = 1; photoGrid.replaceChildren(); detail.hidden = false;
-    actressGrid.closest(".collection").hidden = true; $("galleryToolbarExtra").hidden = true; alphabet.hidden = true; $("galleryControls").querySelector(".toolbar").hidden = true;
-    detailActressName.textContent = actress.name; detailActressCount.textContent = `${actress.imageCount.toLocaleString()} images`; detailMessage.hidden = false; detailMessage.textContent = "Loading image records…"; photoPager.replaceChildren();
-    window.scrollTo({top:0,behavior:"smooth"});
-    try { photoRecords = await window.GalleryAPI.getImagesForActress(actress.id); detailActressCount.textContent = `${photoRecords.length.toLocaleString()} images`; renderPhotos(); }
+    if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
+    if (!(await ensurePassword())) return;
+    selectedActress = actress; photoPage = 1; photoFilter = "all"; syncSegments();
+    detailOrigin = currentTab; showPanel("gallery");
+    galleryList.hidden = true; detail.hidden = false;
+    if (!detailOpen) { history.pushState({ v: "detail" }, ""); detailPushed = true; }
+    detailOpen = true;
+    $("detailActressName").textContent = actress.name; $("detailActressCount").textContent = `${(Number(actress.imageCount) || 0).toLocaleString()} images`;
+    photoGrid.replaceChildren(); photoPager.replaceChildren(); detailMessage.hidden = false; detailMessage.textContent = "Loading image records…";
+    window.scrollTo({ top: 0 });
+    try { photoRecords = await API().getImagesForActress(actress.id); $("detailActressCount").textContent = `${photoRecords.length.toLocaleString()} images`; renderPhotos(); }
     catch (e) { detailMessage.textContent = `Could not load image records: ${e.message}`; }
   }
-  function showActressList() {
-    selectedActress = null; detail.hidden = true; actressGrid.closest(".collection").hidden = false; $("galleryToolbarExtra").hidden = false; alphabet.hidden = false; $("galleryControls").querySelector(".toolbar").hidden = false;
-    photoGrid.replaceChildren(); photoPager.replaceChildren(); renderActresses();
+  function closeDetail(restoreTab = true) {
+    if (!detailOpen) return; detailOpen = false; selectedActress = null; detail.hidden = true; galleryList.hidden = false;
+    photoGrid.replaceChildren(); photoPager.replaceChildren();
+    if (detailPushed) { detailPushed = false; ignorePop++; history.back(); }
+    if (restoreTab) showPanel(detailOrigin); renderActresses();
   }
-  backToActresses?.addEventListener("click", showActressList);
+  $("backToActresses").addEventListener("click", () => closeDetail(true));
+  document.querySelectorAll(".seg").forEach(b => b.addEventListener("click", () => { photoFilter = b.dataset.filter; photoPage = 1; syncSegments(); renderPhotos(); }));
+  function syncSegments() { document.querySelectorAll(".seg").forEach(b => { const on = b.dataset.filter === photoFilter; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }); }
 
+  /* ---------- photos ---------- */
+  const tileRecord = new WeakMap();
+  const photoObserver = "IntersectionObserver" in window ? new IntersectionObserver(es => es.forEach(en => { if (en.isIntersecting) { photoObserver.unobserve(en.target); loadPhotoTile(en.target); } }), { rootMargin: "280px" }) : null;
+  function createPhotoCard(record, list, index, label) {
+    const wrap = el("div", "photo-card"), tile = el("button", "photo-tile is-loading"); tile.type = "button"; tile.setAttribute("aria-label", `Open photo ${index + 1}`);
+    tile.appendChild(el("span", "photo-placeholder", "Loading…")); tileRecord.set(tile, record);
+    tile.addEventListener("click", () => openViewer(list, index));
+    wrap.append(tile, makeFavButton("photo", record.id, label));
+    if (photoObserver) photoObserver.observe(tile); else loadPhotoTile(tile);
+    return wrap;
+  }
+  async function loadPhotoTile(tile) {
+    const record = tileRecord.get(tile); if (!record) return;
+    try {
+      const url = await getImageUrl(record);
+      const img = new Image(); img.alt = "Gallery photo"; img.decoding = "async"; img.className = "fade-in"; img.onload = () => img.classList.add("loaded"); img.src = url;
+      tile.classList.remove("is-loading"); tile.replaceChildren(img);
+    } catch (e) { tile.classList.remove("is-loading"); tile.replaceChildren(el("span", "photo-placeholder", friendlyError(e))); }
+  }
+  function displayedRecords() { return photoFilter === "favorites" ? photoRecords.filter(r => favoriteItems.has(fk("photo", r.id))) : photoRecords; }
   function renderPhotos() {
     photoGrid.replaceChildren();
-    const displayedRecords = photoFilter?.value === "favorites" ? photoRecords.filter(record => favoriteKeys.has(favoriteKey("photo", record.id))) : photoRecords;
-    const count = displayedRecords.length, pageCount = Math.max(1, Math.ceil(count / PHOTO_PAGE_SIZE)); photoPage = Math.min(photoPage,pageCount);
-    detailMessage.hidden = count > 0; detailMessage.textContent = count ? "" : "No image records found for this actress.";
-    const rows = displayedRecords.slice((photoPage-1)*PHOTO_PAGE_SIZE, photoPage*PHOTO_PAGE_SIZE);
-    rows.forEach((record, localIndex) => {
-      const globalIndex = (photoPage-1)*PHOTO_PAGE_SIZE + localIndex;
-      const wrap = document.createElement("div"); wrap.className = "photo-card-wrap";
-      const tile = document.createElement("button"); tile.type = "button"; tile.className = "photo-tile"; tile.setAttribute("aria-label", `Open photo ${globalIndex+1}`);
-      const placeholder = document.createElement("span"); placeholder.className = "photo-placeholder"; placeholder.textContent = "Loading encrypted photo…"; tile.appendChild(placeholder);
-      tile.addEventListener("click", () => openViewer(photoRecords.indexOf(record)));
-      const photoFav = document.createElement("button"); photoFav.type = "button"; photoFav.className = "favorite-toggle photo-favorite-toggle";
-      const isFav = favoriteKeys.has(favoriteKey("photo", record.id)); photoFav.textContent = isFav ? "★" : "☆"; photoFav.setAttribute("aria-pressed", String(isFav)); photoFav.setAttribute("aria-label", isFav ? "Remove photo from favourites" : "Add photo to favourites");
-      photoFav.addEventListener("click", e => { e.stopPropagation(); toggleFavorite("photo", record.id, `${selectedActress?.name || "Photo"} · ${globalIndex+1}`, photoFav); });
-      wrap.append(tile, photoFav); photoGrid.appendChild(wrap);
-      if ("IntersectionObserver" in window) photoObserver.observe(tile); else loadPhotoTile(tile, record);
-      tile.dataset.recordIndex = String(photoRecords.indexOf(record));
-    });
-    createPager(photoPager, photoPage, pageCount, p => { photoPage=p; renderPhotos(); window.scrollTo({top:0,behavior:"smooth"}); });
-  }
-  const photoObserver = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { photoObserver.unobserve(entry.target); const i = Number(entry.target.dataset.recordIndex); loadPhotoTile(entry.target, photoRecords[i]); } }), {rootMargin:"220px"});
-  async function loadPhotoTile(tile, record) {
-    if (!record || tile.dataset.loading) return; tile.dataset.loading="1";
-    try { const url = await getDecryptedUrl(record); const img = document.createElement("img"); img.loading="lazy"; img.alt = `${selectedActress?.name || "Gallery"} photo`; img.src=url; tile.replaceChildren(img); }
-    catch (e) { const placeholder = document.createElement("span"); placeholder.className="photo-placeholder"; placeholder.textContent = e.message.includes("decrypt") || e.name === "OperationError" ? "Password incorrect or file damaged" : e.message; tile.replaceChildren(placeholder); }
+    const list = displayedRecords(), count = list.length, pageCount = Math.max(1, Math.ceil(count / PHOTO_PAGE_SIZE)); photoPage = Math.min(photoPage, pageCount);
+    detailMessage.hidden = count > 0; detailMessage.textContent = count ? "" : photoFilter === "favorites" ? "No favourite photos here yet. Tap the heart on a photo to add one." : "No image records found for this actress.";
+    const start = (photoPage - 1) * PHOTO_PAGE_SIZE;
+    list.slice(start, start + PHOTO_PAGE_SIZE).forEach((r, i) => photoGrid.appendChild(createPhotoCard(r, list, start + i, photoLabel(r))));
+    createPager(photoPager, photoPage, pageCount, p => { photoPage = p; renderPhotos(); window.scrollTo({ top: 0 }); });
   }
 
-  async function openViewer(index) {
-    viewerIndex = index;
-    const currentRecord = photoRecords[index]; if (currentRecord) markViewed(`photo:${currentRecord.id}`); await updateViewer(); viewer.hidden = false; document.body.style.overflow = "hidden";
+  /* ---------- favourites tab ---------- */
+  let favRenderToken = 0;
+  async function renderFavorites() {
+    const token = ++favRenderToken, notice = $("favNotice");
+    notice.hidden = signedIn() && password; notice.textContent = !signedIn() ? "Sign in with Google to see your favourites." : !password ? "Tap any photo or actress to unlock previews with your encryption password." : "";
+    const favActresses = actresses.filter(a => favoriteItems.has(fk("actress", a.id)));
+    $("favActressGrid").replaceChildren(...favActresses.map(createActressCard));
+    $("favActressEmpty").hidden = favActresses.length > 0; $("favActressCount").textContent = favActresses.length ? `(${favActresses.length})` : "";
+    observeCovers($("favActressGrid"));
+    const ids = [...favoriteItems.values()].filter(i => i.type === "photo").map(i => i.id);
+    $("favPhotoGrid").replaceChildren(); $("favPhotoEmpty").hidden = ids.length > 0; $("favPhotoCount").textContent = ids.length ? `(${ids.length})` : "";
+    if (!ids.length || !signedIn()) return;
+    try {
+      const records = await API().getImagesByIds(ids); if (token !== favRenderToken) return;
+      $("favPhotoGrid").replaceChildren(...records.map((r, i) => createPhotoCard(r, records, i, photoLabel(r))));
+    } catch (e) { toast(`Couldn't load favourite photos: ${e.message}`, "error", 6000); }
+  }
+
+  /* ---------- viewer ---------- */
+  let viewerList = [], viewerIndex = 0, viewerOpen = false, viewerToken = 0;
+  viewerFav.innerHTML = HEART_SVG;
+  async function openViewer(list, index) {
+    if (!password && !(await ensurePassword())) return;
+    viewerList = list; viewerIndex = index; viewerOpen = true; viewer.hidden = false; document.body.classList.add("viewer-open");
+    history.pushState({ v: "viewer" }, ""); viewerPushed = true;
+    const r = list[index]; if (r) markViewed(`photo:${r.id}`);
+    updateViewer();
   }
   async function updateViewer() {
-    const record = photoRecords[viewerIndex]; if (!record) return;
-    viewerImage.removeAttribute("src"); viewerCaption.textContent = `Loading photo ${viewerIndex+1} of ${photoRecords.length}…`;
-    try { viewerImage.src = await getDecryptedUrl(record); viewerCaption.textContent = `${selectedActress?.name || "Photo"} · ${viewerIndex+1} of ${photoRecords.length}`; }
-    catch(e) { viewerCaption.textContent = `Could not decrypt image: ${e.message}`; }
+    const record = viewerList[viewerIndex]; if (!record) return; const token = ++viewerToken;
+    viewerImage.classList.remove("loaded"); viewerImage.removeAttribute("src"); viewerSpinner.hidden = false;
+    viewerCaption.textContent = `${actressName(record.actressId)} · ${viewerIndex + 1} of ${viewerList.length}`;
+    viewerFav.dataset.favKey = fk("photo", record.id); setFavButtonState(viewerFav, favoriteItems.has(viewerFav.dataset.favKey));
+    viewerPrev.disabled = viewerIndex <= 0; viewerNext.disabled = viewerIndex >= viewerList.length - 1;
+    try {
+      const url = await getImageUrl(record, true); if (token !== viewerToken) return;
+      viewerImage.onload = () => { if (token === viewerToken) viewerImage.classList.add("loaded"); }; viewerImage.src = url; viewerSpinner.hidden = true;
+    } catch (e) { if (token !== viewerToken) return; viewerSpinner.hidden = true; viewerCaption.textContent = friendlyError(e); }
+    [viewerIndex + 1, viewerIndex - 1].forEach(i => { const r = viewerList[i]; if (r) getImageUrl(r).catch(() => {}); });   // preload neighbours
   }
-  function closeViewer() { viewer.hidden = true; viewerImage.removeAttribute("src"); document.body.style.overflow = ""; }
-  $("viewerClose")?.addEventListener("click",closeViewer); $("viewerPrev")?.addEventListener("click",()=>{ if(viewerIndex>0){viewerIndex--;updateViewer();} }); $("viewerNext")?.addEventListener("click",()=>{ if(viewerIndex<photoRecords.length-1){viewerIndex++;updateViewer();} });
-  viewer?.addEventListener("click",e=>{ if(e.target===viewer) closeViewer(); }); document.addEventListener("keydown",e=>{ if(viewer?.hidden) return; if(e.key==="Escape") closeViewer(); if(e.key==="ArrowLeft"&&viewerIndex>0){viewerIndex--;updateViewer();} if(e.key==="ArrowRight"&&viewerIndex<photoRecords.length-1){viewerIndex++;updateViewer();} });
+  function stepViewer(d) { const n = viewerIndex + d; if (n < 0 || n >= viewerList.length) return; viewerIndex = n; updateViewer(); }
+  function closeViewer() {
+    if (!viewerOpen) return; viewerOpen = false; viewer.hidden = true; viewerImage.removeAttribute("src"); document.body.classList.remove("viewer-open");
+    if (viewerPushed) { viewerPushed = false; ignorePop++; history.back(); }
+  }
+  $("viewerClose").addEventListener("click", closeViewer); viewerPrev.addEventListener("click", () => stepViewer(-1)); viewerNext.addEventListener("click", () => stepViewer(1));
+  viewerFav.addEventListener("click", () => { const r = viewerList[viewerIndex]; if (r) toggleFavorite("photo", r.id, photoLabel(r)); });
+  viewer.addEventListener("click", e => { if (e.target === viewer || e.target.classList.contains("viewer-stage")) closeViewer(); });
+  document.addEventListener("keydown", e => {
+    if (!viewerOpen) return;
+    if (e.key === "Escape") closeViewer(); else if (e.key === "ArrowLeft") stepViewer(-1); else if (e.key === "ArrowRight") stepViewer(1);
+    else if (e.key.toLowerCase() === "f") viewerFav.click();
+  });
+  let touchX = 0, touchY = 0;
+  viewer.addEventListener("touchstart", e => { touchX = e.changedTouches[0].clientX; touchY = e.changedTouches[0].clientY; }, { passive: true });
+  viewer.addEventListener("touchend", e => { const dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY; if (Math.abs(dx) > 50 && Math.abs(dy) < 80) stepViewer(dx < 0 ? 1 : -1); }, { passive: true });
 
-  alphabet.addEventListener("click", event => { const button = event.target.closest("button[data-letter]"); if (!button) return; selectedLetter=button.dataset.letter; actressPage=1; alphabet.querySelectorAll("button[data-letter]").forEach(item=>{const active=item===button;item.classList.toggle("active",active);item.setAttribute("aria-pressed",String(active));}); renderActresses(); });
-  searchInput.addEventListener("input",()=>{actressPage=1;renderActresses();}); sortSelect?.addEventListener("change",()=>{actressPage=1;renderActresses();}); photoFilter?.addEventListener("change",()=>{photoPage=1;renderPhotos();});
-
-  toggleNewActress?.addEventListener("click",()=>{ if(!newActressFields)return; newActressFields.hidden=!newActressFields.hidden; toggleNewActress.textContent=newActressFields.hidden?"Add new actress":"Use existing actress"; if(uploadActress)uploadActress.required=newActressFields.hidden; if(newActressName)newActressName.required=!newActressFields.hidden; if(!newActressFields.hidden)newActressName?.focus(); });
-  encryptedFiles?.addEventListener("change",()=>{const files=[...encryptedFiles.files];if(files.some(f=>!f.name.toLowerCase().endsWith(".enc"))){setUploadMessage("Please select only .enc encrypted files.","error");encryptedFiles.value="";return;}setUploadMessage(files.length?`${files.length} encrypted file(s) selected.`:"");});
-  clearUpload?.addEventListener("click",()=>{uploadForm?.reset();if(uploadProgressWrap)uploadProgressWrap.hidden=true;setUploadMessage("");});
-  uploadForm?.addEventListener("submit",async event=>{
-    event.preventDefault(); const files=[...(encryptedFiles?.files||[])];
-    if(!window.GalleryAPI?.isSignedIn())return setUploadMessage("Sign in with Google first.","error");
-    if(!files.length)return setUploadMessage("Select one or more .enc files first.","error");
-    const isNew=newActressFields&&!newActressFields.hidden;
-    if(isNew&&!newActressName?.value.trim())return setUploadMessage("Enter a name for the new actress.","error");
-    if(!isNew&&!uploadActress?.value)return setUploadMessage("Choose an actress first.","error");
-    if(uploadProgressWrap)uploadProgressWrap.hidden=false;if(uploadSubmit)uploadSubmit.disabled=true;if(clearUpload)clearUpload.disabled=true;
-    try {setUploadMessage("Starting upload. Keep this tab open until it finishes.");const uploaded=await window.GalleryAPI.uploadEncryptedFiles(files,uploadActress?.value,isNew?newActressName.value.trim():"",progress=>{if(uploadStatus)uploadStatus.textContent=`${progress.stage}: ${progress.fileName} (${progress.current}/${progress.total})`;if(uploadPercent)uploadPercent.textContent=`${progress.percent}%`;if(uploadProgress)uploadProgress.value=progress.percent;});
-      setUploadMessage(`Success! ${uploaded.length} encrypted file(s) saved to Google Drive and registered in Google Sheets.`,"success");if(uploadProgress)uploadProgress.value=100;if(uploadPercent)uploadPercent.textContent="100%";if(newActressName)newActressName.value="";if(encryptedFiles)encryptedFiles.value="";await refreshCatalogue();
-    } catch(error){console.error("Gallery upload failed:",error);setUploadMessage(error.message||"Upload failed. Check the browser console.","error");}
-    finally{if(uploadSubmit)uploadSubmit.disabled=false;if(clearUpload)clearUpload.disabled=false;}
+  /* back button support (phone back closes viewer / actress instead of leaving the app) */
+  window.addEventListener("popstate", () => {
+    if (ignorePop > 0) { ignorePop--; return; }
+    if (viewerOpen) { viewerPushed = false; closeViewer(); return; }
+    if (detailOpen) { detailPushed = false; closeDetail(true); }
   });
 
-  if(pinInput&&pinError)pinInput.addEventListener("input",()=>{pinInput.value=pinInput.value.replace(/\D/g,"").slice(0,6);pinError.textContent="";});
-  if(pinForm&&pinInput&&pinError&&pinScreen)pinForm.addEventListener("submit",event=>{event.preventDefault();if(!/^\d{6}$/.test(pinInput.value)){pinError.textContent="Please enter all 6 digits.";return;}if(pinInput.value!==DEMO_PIN){pinError.textContent="Incorrect PIN. Please try again.";pinInput.value="";pinInput.focus();return;}pinScreen.hidden=true;document.body.style.overflow="";pinInput.value="";try{sessionStorage.setItem("gallery-pin-unlocked","yes");}catch(_){};});
+  /* ---------- tabs ---------- */
+  function showPanel(name) {
+    currentTab = name;
+    document.querySelectorAll(".tab-panel").forEach(p => { const on = p.dataset.panel === name; p.hidden = !on; p.classList.toggle("active", on); });
+    document.querySelectorAll("[data-tab]").forEach(b => { const on = b.dataset.tab === name; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); });
+  }
+  document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => {
+    const name = b.dataset.tab; if (detailOpen) closeDetail(false);
+    showPanel(name); window.scrollTo({ top: 0 }); if (name === "favorites") renderFavorites();
+  }));
 
-  async function toggleFavorite(type, id, name, button) {
-    if (!window.GalleryAPI?.isSignedIn()) { setUploadMessage("Sign in with Google to sync favourites across devices.", "error"); return; }
-    button.disabled = true;
+  /* header: hides on scroll-down (phones), returns on scroll-up so it never blocks photos */
+  let lastY = 0;
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY, down = y > lastY + 8, up = y < lastY - 8;
+    if (y < 80 || up) topbar.classList.remove("hide"); else if (down) topbar.classList.add("hide");
+    if (down || up) lastY = y;
+  }, { passive: true });
+
+  /* ---------- upload tab (unchanged behaviour) ---------- */
+  const uploadForm = $("uploadForm"), uploadActress = $("uploadActress"), newActressFields = $("newActressFields"), newActressName = $("newActressName");
+  const encryptedFiles = $("encryptedFiles"), uploadMessage = $("uploadMessage"), uploadProgressWrap = $("uploadProgressWrap");
+  const uploadSubmit = $("uploadSubmit"), clearUpload = $("clearUpload"), toggleNewActress = $("toggleNewActress");
+  function setUploadMessage(m, type = "") { uploadMessage.textContent = m; uploadMessage.className = `upload-message ${type}`.trim(); }
+  function populateUploadActresses() {
+    const old = uploadActress.value; uploadActress.replaceChildren();
+    const ph = el("option", "", actresses.length ? "Choose an actress" : "Catalogue not loaded yet"); ph.value = ""; uploadActress.appendChild(ph);
+    actresses.forEach(a => { const o = el("option", "", a.name); o.value = a.id || a.name; uploadActress.appendChild(o); });
+    if (old) uploadActress.value = old;
+  }
+  toggleNewActress.addEventListener("click", () => {
+    newActressFields.hidden = !newActressFields.hidden; toggleNewActress.textContent = newActressFields.hidden ? "Add new actress" : "Use existing actress";
+    uploadActress.required = newActressFields.hidden; newActressName.required = !newActressFields.hidden; if (!newActressFields.hidden) newActressName.focus();
+  });
+  encryptedFiles.addEventListener("change", () => {
+    const files = [...encryptedFiles.files];
+    if (files.some(f => !f.name.toLowerCase().endsWith(".enc"))) { setUploadMessage("Please select only .enc encrypted files.", "error"); encryptedFiles.value = ""; return; }
+    setUploadMessage(files.length ? `${files.length} encrypted file(s) selected.` : "");
+  });
+  clearUpload.addEventListener("click", () => { uploadForm.reset(); uploadProgressWrap.hidden = true; setUploadMessage(""); });
+  uploadForm.addEventListener("submit", async e => {
+    e.preventDefault(); const files = [...encryptedFiles.files];
+    if (!signedIn()) return setUploadMessage("Sign in with Google first.", "error");
+    if (!files.length) return setUploadMessage("Select one or more .enc files first.", "error");
+    const isNew = !newActressFields.hidden;
+    if (isNew && !newActressName.value.trim()) return setUploadMessage("Enter a name for the new actress.", "error");
+    if (!isNew && !uploadActress.value) return setUploadMessage("Choose an actress first.", "error");
+    uploadProgressWrap.hidden = false; uploadSubmit.disabled = true; clearUpload.disabled = true;
     try {
-      const currentlyFavorite = favoriteKeys.has(favoriteKey(type, id));
-      const items = await window.GalleryAPI.setFavorite(type, id, name, !currentlyFavorite);
-      favoriteKeys = new Set(items.map(item => favoriteKey(item.type, item.id))); favoritesLoaded = true;
-      button.textContent = currentlyFavorite ? "☆" : "★"; button.setAttribute("aria-pressed", String(!currentlyFavorite));
-      button.setAttribute("aria-label", `${currentlyFavorite ? "Remove" : "Add"} ${type === "actress" ? name : "photo"} ${currentlyFavorite ? "from" : "to"} favourites`);
-      if (sortSelect?.value === "favorites") renderActresses();
-    } catch (error) { setUploadMessage(`Could not update favourites: ${error.message}`, "error"); }
-    finally { button.disabled = false; }
-  }
+      setUploadMessage("Starting upload. Keep this tab open until it finishes.");
+      const uploaded = await API().uploadEncryptedFiles(files, uploadActress.value, isNew ? newActressName.value.trim() : "", p => {
+        $("uploadStatus").textContent = `${p.stage}: ${p.fileName} (${p.current}/${p.total})`; $("uploadPercent").textContent = `${p.percent}%`; $("uploadProgress").value = p.percent;
+      });
+      setUploadMessage(`Success! ${uploaded.length} encrypted file(s) saved to Google Drive and registered in Google Sheets.`, "success");
+      $("uploadProgress").value = 100; $("uploadPercent").textContent = "100%"; newActressName.value = ""; encryptedFiles.value = ""; await refreshCatalogue(false);
+    } catch (err) { console.error("Gallery upload failed:", err); setUploadMessage(err.message || "Upload failed. Check the browser console.", "error"); }
+    finally { uploadSubmit.disabled = false; clearUpload.disabled = false; }
+  });
 
-  async function loadFavorites() {
-    if (!window.GalleryAPI?.isSignedIn()) return;
-    const items = await window.GalleryAPI.getFavorites();
-    favoriteKeys = new Set(items.map(item => favoriteKey(item.type, item.id))); favoritesLoaded = true;
-  }
-
-  async function refreshCatalogue(showMessage = true) {
-    if (!window.GalleryAPI?.isSignedIn()) { setUploadMessage("Sign in with Google before refreshing the gallery.", "error"); return; }
-    if (refreshGalleryButton) refreshGalleryButton.disabled = true;
-    try {
-      const rows = await window.GalleryAPI.getCatalogue();
-      actresses = rows.map(row => ({
-        id: row.id, name: row.name, imageCount: row.imageCount || 0,
-        dateAdded: row.dateAdded || "", instagramUsername: row.instagramUsername || "",
-        instagramURL: row.instagramURL || ""
-      }));
-      try { await loadFavorites(); } catch (favoriteError) { console.warn("Favorites could not be loaded:", favoriteError); }
-      actressPage=1; renderActresses();
-      if (lastSynced) lastSynced.textContent = `Last synced ${new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}`;
-      if (showMessage) setUploadMessage("Gallery refreshed. Existing images were not re-uploaded.", "success");
-    } finally { if (refreshGalleryButton) refreshGalleryButton.disabled = false; }
-  }
-  refreshGalleryButton?.addEventListener("click", () => refreshCatalogue(true).catch(error => setUploadMessage(error.message, "error")));
-  lockGalleryButton?.addEventListener("click", () => lockGallery());
-
-  function lockGallery() {
-    try { sessionStorage.removeItem("gallery-pin-unlocked"); } catch (_) {}
-    pinScreen.hidden = false; document.body.style.overflow = "hidden"; pinInput?.focus();
-    closeViewer();
-  }
-  // sessionStorage survives ordinary refreshes but is cleared when the tab's session ends.
-  try {
-    if (sessionStorage.getItem("gallery-pin-unlocked") === "yes") { pinScreen.hidden = true; document.body.style.overflow = ""; }
-    else { pinScreen.hidden = false; document.body.style.overflow = "hidden"; }
-  } catch (_) { pinScreen.hidden = false; document.body.style.overflow = "hidden"; }
-
-  googleSignInButton?.addEventListener("click",async()=>{googleSignInButton.disabled=true;try{if(connectionStatus)connectionStatus.textContent="Connecting…";setUploadMessage("Opening Google sign-in…");await window.GalleryAPI.signIn();if(connectionStatus)connectionStatus.textContent="Google connected";googleSignInButton.textContent="Google connected ✓";await refreshCatalogue(false);if(!windowGalleryPassword){const pw=window.prompt("Enter your photo-encryption password to show card covers. It stays in this tab only and is not saved.");if(pw&&pw.length>=12)windowGalleryPassword=pw;else if(pw!==null)setUploadMessage("Google connected. Enter the encryption password when you open an actress to view photos.");}renderActresses();setUploadMessage("Google connected. Your catalogue is loaded.","success");}catch(error){console.error("Google connection failed:",error);if(connectionStatus)connectionStatus.textContent="Connection failed";setUploadMessage(error.message||"Google sign-in failed.","error");}finally{googleSignInButton.disabled=false;}});
-
-  if(connectionStatus)connectionStatus.textContent="Sign in required";
-  renderActresses();
+  /* ---------- init ---------- */
+  renderActresses(); updateStats(); updateConnection();
 });
