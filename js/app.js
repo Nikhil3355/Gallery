@@ -33,6 +33,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const viewerPrev = $("viewerPrev"), viewerNext = $("viewerNext");
   const unlockModal = $("unlockModal"), unlockForm = $("unlockForm"), unlockInput = $("unlockPassword"), unlockError = $("unlockError"), unlockHint = $("unlockHint");
   const UNLOCK_HINT = unlockHint.textContent;
+  const unlockBar = $("unlockBar");
 
   /* ---------- state ---------- */
   let actresses = [], actressPage = 1, selectedLetter = "ALL";
@@ -74,6 +75,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let everSignedIn = false, lastConn = null;
   function updateConnection() {
     const on = signedIn(); if (on) everSignedIn = true;
+    updateUnlockBar();
     const state = on ? "on" : everSignedIn ? "expired" : "off";
     if (state === lastConn) return; lastConn = state;
     connectionStatus.dataset.state = state;
@@ -86,7 +88,9 @@ document.addEventListener("DOMContentLoaded", () => {
   /* ---------- encryption password + key cache ---------- */
   let password = "", decryptOk = 0, decryptFail = 0;
   const keyCache = new Map();
-  function setPassword(v) { password = v; keyCache.clear(); decryptOk = 0; decryptFail = 0; }
+  function updateUnlockBar() { unlockBar.hidden = !(signedIn() && !password); }   // button appears after sign-in until the password is entered
+  function setPassword(v) { password = v; keyCache.clear(); decryptOk = 0; decryptFail = 0; updateUnlockBar(); }
+  $("unlockPhotosButton").addEventListener("click", () => ensurePassword());
   let unlockPending = null, unlockResolve = null;
   function askPassword(hint) {
     if (unlockPending) return unlockPending;
@@ -204,7 +208,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   googleBtn.addEventListener("click", async () => {
     googleBtn.disabled = true;
-    try { await API().signIn(); updateConnection(); await refreshCatalogue(false); if (!password) await ensurePassword(); }
+    try { await API().signIn(); updateConnection(); await refreshCatalogue(false); if (!password) toast("Signed in. Tap “Enter decryption password” to view your photos.", "success", 5000); }
     catch (e) { toast(`Sign-in failed: ${e.message || e}`, "error", 6000); }
     finally { googleBtn.disabled = false; }
   });
