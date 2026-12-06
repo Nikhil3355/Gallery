@@ -127,8 +127,12 @@ const GalleryAPI = (() => {
       throw new Error(`Could not find the expected column headers in the '${sheetName}' sheet. Please check its first 10 rows; no data was written.`);
     }
     const headers = values[headerIndex].map(value => String(value || "").trim());
-    const rows = values.slice(headerIndex + 1).filter(row => row.some(cell => String(cell || "").trim() !== ""));
-    return { headers, rows, headerRow: headerIndex + 1 };
+    const rows = [], rowNums = [];
+    for (let i = headerIndex + 1; i < values.length; i++) {
+      const row = values[i] || [];
+      if (row.some(cell => String(cell || "").trim() !== "")) { rows.push(row); rowNums.push(i + 1); }   // rowNums = real 1-based sheet row
+    }
+    return { headers, rows, rowNums, headerRow: headerIndex + 1 };
   }
 
   function colIndex(headers, names) {
@@ -239,6 +243,7 @@ const GalleryAPI = (() => {
     const aDate = colIndex(actressTable.headers, ["DateAdded"]);
     const aInstagramUsername = colIndex(actressTable.headers, ["InstagramUsername", "InstagramHandle", "Instagram"]);
     const aInstagramURL = colIndex(actressTable.headers, ["InstagramURL", "InstagramLink", "InstagramProfileURL"]);
+    const aCover = colIndex(actressTable.headers, ["CoverImageID"]);
     const iActressId = colIndex(imageTable.headers, ["ActressID"]);
     if (aName < 0) throw new Error("ActressName column was not found in the Actresses sheet.");
     const counts = new Map();
@@ -264,7 +269,8 @@ const GalleryAPI = (() => {
       return {
         id, name, imageCount: counts.get(id) || 0,
         dateAdded: aDate >= 0 ? String(row[aDate] || "") : "",
-        instagramUsername, instagramURL
+        instagramUsername, instagramURL,
+        coverImageId: aCover >= 0 ? String(row[aCover] || "").trim() : ""
       };
     }).filter(row => row.name).sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -282,13 +288,15 @@ const GalleryAPI = (() => {
       category: colIndex(table.headers, ["Category"]),
       fileSize: colIndex(table.headers, ["FileSize"]),
       encryptionVersion: colIndex(table.headers, ["EncryptionVersion"]),
-      dateAdded: colIndex(table.headers, ["DateAdded"])
+      dateAdded: colIndex(table.headers, ["DateAdded"]),
+      thumbFileId: colIndex(table.headers, ["ThumbFileID"])
     };
     if (idx.actressId < 0 || idx.driveFileId < 0) throw new Error("Images sheet needs ActressID and DriveFileID columns.");
     return table.rows.map((row, n) => ({
       id: idx.imageId >= 0 ? String(row[idx.imageId] || `${actressId}-${n}`) : `${actressId}-${n}`,
       actressId: String(row[idx.actressId] || ""),
       driveFileId: String(row[idx.driveFileId] || ""),
+      thumbFileId: idx.thumbFileId >= 0 ? String(row[idx.thumbFileId] || "").trim() : "",
       category: idx.category >= 0 ? String(row[idx.category] || "Photo") : "Photo",
       fileSize: idx.fileSize >= 0 ? Number(row[idx.fileSize] || 0) : 0,
       encryptionVersion: idx.encryptionVersion >= 0 ? String(row[idx.encryptionVersion] || "PG02") : "PG02",
@@ -309,7 +317,8 @@ const GalleryAPI = (() => {
       imageId: colIndex(table.headers, ["ImageID"]), actressId: colIndex(table.headers, ["ActressID"]),
       driveFileId: colIndex(table.headers, ["DriveFileID"]), category: colIndex(table.headers, ["Category"]),
       fileSize: colIndex(table.headers, ["FileSize"]), encryptionVersion: colIndex(table.headers, ["EncryptionVersion"]),
-      dateAdded: colIndex(table.headers, ["DateAdded"])
+      dateAdded: colIndex(table.headers, ["DateAdded"]),
+      thumbFileId: colIndex(table.headers, ["ThumbFileID"])
     };
     if (idx.actressId < 0 || idx.driveFileId < 0) throw new Error("Images sheet needs ActressID and DriveFileID columns.");
     return table.rows.map((row, n) => {
@@ -317,6 +326,7 @@ const GalleryAPI = (() => {
       return {
         id: idx.imageId >= 0 ? String(row[idx.imageId] || `${actressId}-${n}`) : `${actressId}-${n}`,
         actressId, driveFileId: String(row[idx.driveFileId] || ""),
+        thumbFileId: idx.thumbFileId >= 0 ? String(row[idx.thumbFileId] || "").trim() : "",
         category: idx.category >= 0 ? String(row[idx.category] || "Photo") : "Photo",
         fileSize: idx.fileSize >= 0 ? Number(row[idx.fileSize] || 0) : 0,
         encryptionVersion: idx.encryptionVersion >= 0 ? String(row[idx.encryptionVersion] || "PG02") : "PG02",
@@ -324,6 +334,26 @@ const GalleryAPI = (() => {
       };
     }).filter(item => wanted.has(item.id) && item.driveFileId && item.encryptionVersion === "PG02")
       .sort((a, b) => String(a.dateAdded).localeCompare(String(b.dateAdded)));
+  }
+
+  const colLetter = i => String.fromCharCode(65 + i);      // columns A..Z
+
+  // Saves the chosen cover photo for an actress in a CoverImageID column (created on first use). Pass "" to reset.
+  async function setActressCover(actressId, imageId) {
+    const table = await getSheetTable(CONFIG.actressesSheet);
+    const idI = colIndex(table.headers, ["ActressID"]), nameI = colIndex(table.headers, ["ActressName", "Name"]);
+    const pos = table.rows.findIndex(r => ((idI >= 0 ? String(r[idI] || "") : "") || String(r[nameI] || "").trim()) === String(actressId));
+    if (pos < 0) throw new Error("That actress was not found in the sheet. Refresh the gallery and try again.");
+    let ci = colIndex(table.headers, ["CoverImageID"]);
+    const put = async (a1, value) => googleFetch(`${sheetsBase()}/values/${encodeURIComponent(a1)}?valueInputOption=RAW`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: [[value]] })
+    });
+    if (ci < 0) {
+      ci = table.headers.length;
+      if (ci > 25) throw new Error("The Actresses sheet has no free column for CoverImageID.");
+      await put(`${CONFIG.actressesSheet}!${colLetter(ci)}${table.headerRow}`, "CoverImageID");
+    }
+    await put(`${CONFIG.actressesSheet}!${colLetter(ci)}${table.rowNums[pos]}`, String(imageId || ""));
   }
 
   async function getEncryptedFile(driveFileId) {
@@ -417,7 +447,7 @@ const GalleryAPI = (() => {
     return completed;
   }
 
-  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
+  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, setActressCover, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
 })();
 
 window.GalleryAPI = GalleryAPI;

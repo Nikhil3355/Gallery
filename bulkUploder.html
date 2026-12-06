@@ -93,6 +93,16 @@
     <div class="row" style="margin-top:12px"><button id="downloadReport" class="secondary" hidden>Download run report</button></div>
   </section>
 
+  <section class="panel">
+    <h2>4. Existing library: create thumbnails (one-time)</h2>
+    <p>Photos uploaded before this update have no thumbnail, so the gallery loads full-size images for every card. This tool creates a small encrypted thumbnail for each one and records it in the sheet. Originals are never changed, and you can stop and resume any time.</p>
+    <label for="bfPassword">Gallery encryption password</label>
+    <input id="bfPassword" type="password" autocomplete="new-password" placeholder="Same password you use in the gallery">
+    <div class="row" style="margin-top:16px"><button id="bfStart">Create missing thumbnails</button><button id="bfCancel" class="secondary" disabled>Cancel</button></div>
+    <progress id="bfProgress" value="0" max="100"></progress>
+    <div class="status" id="bfStatus">Sign in above, then enter your password. Photos are downloaded, decrypted in this browser, resized, re-encrypted and uploaded.</div>
+  </section>
+
   <footer>Format: PG02 + 16-byte salt + 12-byte random IV per file + AES-GCM ciphertext (PBKDF2-SHA-256, 600,000 iterations) — identical to your existing encryptor, so the gallery decrypts these files unchanged. Nothing is sent anywhere except encrypted bytes to your own Drive and row data to your own Sheet. Keep the tab open and the computer awake while it runs.</footer>
 </main>
 
@@ -177,7 +187,19 @@
     const need = sheet === CONFIG.actressesSheet ? "actressname" : "drivefileid";
     const hi = values.findIndex(r => r.map(norm).includes(need));
     if (hi < 0) throw new Error(`Could not find the expected headers in the '${sheet}' sheet. Nothing was written.`);
-    return { headers: values[hi].map(v => String(v || "").trim()), rows: values.slice(hi + 1).filter(r => r.some(c => String(c || "").trim())) };
+    const rows = [], rowNums = [];
+    for (let i = hi + 1; i < values.length; i++) { const r = values[i] || []; if (r.some(c => String(c || "").trim())) { rows.push(r); rowNums.push(i + 1); } }
+    return { headers: values[hi].map(v => String(v || "").trim()), rows, rowNums, headerRow: hi + 1 };
+  }
+  const colLetter = i => String.fromCharCode(65 + i);
+  const hexOf = u8 => Array.from(u8, b => b.toString(16).padStart(2, "0")).join("");
+  // Adds the ThumbFileID column to the Images sheet the first time it is needed.
+  async function ensureThumbColumn(table) {
+    if (table.headers.some(h => norm(h) === "thumbfileid")) return;
+    const ci = table.headers.length; if (ci > 25) throw new Error("The Images sheet has no free column for ThumbFileID.");
+    await gfetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values/${encodeURIComponent(`${CONFIG.imagesSheet}!${colLetter(ci)}${table.headerRow}`)}?valueInputOption=RAW`,
+      { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: [["ThumbFileID"]] }) });
+    table.headers.push("ThumbFileID");
   }
   const col = (headers, names) => { const n = headers.map(norm); for (const x of names) { const i = n.indexOf(norm(x)); if (i >= 0) return i; } return -1; };
   const buildRow = (headers, vals) => headers.map(h => Object.prototype.hasOwnProperty.call(vals, norm(h)) ? vals[norm(h)] : "");
@@ -193,14 +215,23 @@
   const MAGIC = new TextEncoder().encode("PG02");
   async function deriveKey(password, salt, usage) {
     const mat = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-    return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: PBKDF2_ITER, hash: "SHA-256" }, mat, { name: "AES-GCM", length: 256 }, false, [usage]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: PBKDF2_ITER, hash: "SHA-256" }, mat, { name: "AES-GCM", length: 256 }, false, Array.isArray(usage) ? usage : [usage]);
   }
-  async function encryptFile(file, key, salt) {
-    const plain = await file.arrayBuffer(), iv = crypto.getRandomValues(new Uint8Array(12));
+  async function encryptBuffer(plain, key, salt) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
     const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
     const out = new Uint8Array(32 + cipher.byteLength);
     out.set(MAGIC, 0); out.set(salt, 4); out.set(iv, 20); out.set(new Uint8Array(cipher), 32);
     return out;
+  }
+  const encryptFile = async (file, key, salt) => encryptBuffer(await file.arrayBuffer(), key, salt);
+  // ~480px JPEG preview, encrypted exactly like the photo. Returns null if the browser can't decode the format (e.g. HEIC).
+  async function makeThumbBlob(source) {
+    let bmp; try { bmp = await createImageBitmap(source); } catch (_) { return null; }
+    const MAX = 480, s = Math.min(1, MAX / Math.max(bmp.width, bmp.height)), w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
+    const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d"); ctx.fillStyle = "#0d1420"; ctx.fillRect(0, 0, w, h); ctx.drawImage(bmp, 0, 0, w, h); bmp.close?.();
+    return new Promise(res => canvas.toBlob(b => res(b), "image/jpeg", 0.8));
   }
   /* Returns "match" | "mismatch" | "none" (no existing image to test against) */
   async function verifyPasswordAgainstLibrary(password, imagesTable) {
@@ -346,6 +377,7 @@
       setStatus("runStatus", "Reading Google Sheets…");
       await getToken();
       const imagesTable = await getTable(CONFIG.imagesSheet);
+      await ensureThumbColumn(imagesTable);
       await loadCatalogue();
 
       setStatus("runStatus", "Checking password against your existing library…");
@@ -390,8 +422,13 @@
           try {
             const bytes = await encryptFile(f.file, key, salt);
             const drive = await uploadToDrive(bytes);
+            let thumbId = "";
+            try {                                   // thumbnail problems never block the photo itself
+              const tb = await makeThumbBlob(f.file);
+              if (tb) thumbId = (await uploadToDrive(await encryptBuffer(await tb.arrayBuffer(), key, salt))).id;
+            } catch (e) { log(`No thumbnail for ${f.rel}: ${e.message}`); }
             const imageId = uuid();
-            pending.push({ job, imageId, driveFileId: drive.id, row: buildRow(imgHeaders, { imageid: imageId, actressid: job.actressId, drivefileid: drive.id, category: "Photo", filesize: bytes.length, encryptionversion: "PG02", dateadded: new Date().toISOString() }) });
+            pending.push({ job, imageId, driveFileId: drive.id, row: buildRow(imgHeaders, { imageid: imageId, actressid: job.actressId, drivefileid: drive.id, category: "Photo", filesize: bytes.length, thumbfileid: thumbId, encryptionversion: "PG02", dateadded: new Date().toISOString() }) });
             stats.done++; report.uploaded.push({ path: f.rel, actress: g.name, imageId, driveFileId: drive.id });
             if (pending.length >= ROW_BATCH) await flush();
           } catch (e) { stats.failed++; report.failures.push({ path: f.rel, error: e.message }); log(`FAILED ${f.rel}: ${e.message}`); }
@@ -415,6 +452,55 @@
       running = false; $("cancel").disabled = true; try { await wakeLock?.release(); } catch (_) {}
       $("downloadReport").hidden = false; renderStats(); updateReady();
     }
+  });
+
+  /* ---------- Backfill thumbnails for photos already in the library ---------- */
+  let bfCancel = false;
+  $("bfCancel").addEventListener("click", () => { bfCancel = true; $("bfCancel").disabled = true; });
+  $("bfStart").addEventListener("click", async () => {
+    const pw = $("bfPassword").value;
+    if (pw.length < MIN_PW) return setStatus("bfStatus", "Enter your gallery encryption password (at least 12 characters).", "bad");
+    bfCancel = false; $("bfStart").disabled = true; $("bfCancel").disabled = false;
+    const c = { total: 0, done: 0, skipped: 0, failed: 0, ok: 0, bad: 0 }; let pend = [], ti = -1, abort = false;
+    const upd = () => { $("bfProgress").value = c.total ? Math.round((c.done + c.skipped + c.failed) / c.total * 100) : 0;
+      setStatus("bfStatus", `Thumbnails created: ${c.done} of ${c.total}\nSkipped (format the browser can't read): ${c.skipped}\nFailed: ${c.failed}`); };
+    const keys = new Map(), keyFor = salt => { const id = hexOf(salt); if (!keys.has(id)) keys.set(id, deriveKey(pw, salt, ["encrypt", "decrypt"])); return keys.get(id); };
+    const flush = () => locked(async () => {
+      if (!pend.length) return; const batch = pend.splice(0);
+      try { await gfetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG.spreadsheetId}/values:batchUpdate`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ valueInputOption: "RAW", data: batch.map(b => ({ range: `${CONFIG.imagesSheet}!${colLetter(ti)}${b.num}`, values: [[b.id]] })) }) }); }
+      catch (e) { pend.unshift(...batch); log("Sheet write failed (will retry): " + e.message); }
+    });
+    try {
+      if (!accessToken) await requestToken("consent");
+      setStatus("bfStatus", "Reading the Images sheet…");
+      const t = await getTable(CONFIG.imagesSheet); await ensureThumbColumn(t);
+      ti = col(t.headers, ["ThumbFileID"]); const di = col(t.headers, ["DriveFileID"]), vi = col(t.headers, ["EncryptionVersion"]);
+      const targets = []; t.rows.forEach((r, i) => { if (r[di] && !String(r[ti] || "").trim() && (vi < 0 || String(r[vi] || "PG02") === "PG02")) targets.push({ fileId: r[di], num: t.rowNums[i] }); });
+      c.total = targets.length; if (!targets.length) return setStatus("bfStatus", "Every photo already has a thumbnail. Nothing to do.", "good");
+      log(`${targets.length} photo(s) need thumbnails.`); let next = 0;
+      const worker = async () => {
+        while (!bfCancel && !abort) {
+          const job = targets[next++]; if (!job) return;
+          try {
+            const enc = new Uint8Array(await (await gfetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(job.fileId)}?alt=media`)).arrayBuffer());
+            if (enc.length < 48 || new TextDecoder().decode(enc.slice(0, 4)) !== "PG02") throw new Error("not a PG02 file");
+            const salt = enc.slice(4, 20), key = await keyFor(salt); let plain;
+            try { plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: enc.slice(20, 32) }, key, enc.slice(32)); c.ok++; }
+            catch (_) { c.bad++; if (c.ok === 0 && c.bad >= 2) { abort = true; throw new Error("That password does not open your photos. Nothing was changed."); } throw new Error("could not decrypt (damaged file?)"); }
+            const thumb = await makeThumbBlob(new Blob([plain]));
+            if (!thumb) { c.skipped++; upd(); continue; }
+            const up = await uploadToDrive(await encryptBuffer(await thumb.arrayBuffer(), key, salt));
+            pend.push({ num: job.num, id: up.id }); c.done++; if (pend.length >= 25) await flush();
+          } catch (e) { c.failed++; log(`Thumbnail failed (sheet row ${job.num}): ${e.message}`); if (abort) throw e; }
+          upd();
+        }
+      };
+      try { await Promise.all(Array.from({ length: CONCURRENCY }, worker)); }
+      finally { for (let i = 0; i < 3 && pend.length; i++) { await flush(); if (pend.length) await sleep(2000); } }
+      setStatus("bfStatus", `${bfCancel ? "Stopped" : "Finished"}.\nThumbnails created: ${c.done}\nSkipped (unsupported format): ${c.skipped}\nFailed: ${c.failed}` + (pend.length ? `\n${pend.length} sheet update(s) did not save. Run again to finish them.` : "") + (c.failed || c.skipped ? "\nRun again to retry failed ones." : ""), c.failed || pend.length ? "bad" : "good");
+    } catch (e) { setStatus("bfStatus", e.message || String(e), "bad"); }
+    finally { $("bfPassword").value = ""; $("bfStart").disabled = false; $("bfCancel").disabled = true; }
   });
 
   $("downloadReport").addEventListener("click", () => {

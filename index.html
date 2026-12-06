@@ -105,6 +105,7 @@
             <h2 id="detailActressName">Actress</h2>
             <p class="muted" id="detailActressCount"></p>
           </div>
+          <button type="button" class="btn btn-soft btn-sm" id="resetCover" hidden title="Go back to using the first photo as the cover">Reset cover</button>
           <div class="segmented" role="group" aria-label="Show photos">
             <button type="button" class="seg active" data-filter="all" aria-pressed="true">All</button>
             <button type="button" class="seg" data-filter="favorites" aria-pressed="false">♥ Favourites</button>
@@ -182,7 +183,12 @@
   </main>
 
   <footer class="site-footer">
-    <span>My Gallery</span><span>Personal collection</span>
+    <span>My Gallery</span>
+    <label class="autolock">Auto-lock
+      <select id="autoLockSelect" class="select select-sm" aria-label="Auto-lock after inactivity">
+        <option value="60000">1 min</option><option value="300000">5 min</option><option value="900000">15 min</option><option value="0">Off</option>
+      </select>
+    </label>
   </footer>
 
   <!-- Bottom tabs (mobile only) -->
@@ -197,6 +203,7 @@
     <div class="viewer-top">
       <div class="viewer-caption" id="viewerCaption"></div>
       <div class="viewer-actions">
+        <button type="button" class="btn btn-soft btn-sm" id="viewerCover" title="Use this photo as the actress's cover">🖼 <span class="hide-sm">Set as cover</span></button>
         <button type="button" class="fav-btn viewer-fav" id="viewerFav" aria-pressed="false" aria-label="Add to favourites"></button>
         <button type="button" class="icon-btn" id="viewerClose" aria-label="Close image viewer">✕</button>
       </div>

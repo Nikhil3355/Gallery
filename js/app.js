@@ -33,7 +33,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const viewerPrev = $("viewerPrev"), viewerNext = $("viewerNext");
   const unlockModal = $("unlockModal"), unlockForm = $("unlockForm"), unlockInput = $("unlockPassword"), unlockError = $("unlockError"), unlockHint = $("unlockHint");
   const UNLOCK_HINT = unlockHint.textContent;
-  const unlockBar = $("unlockBar");
+  const unlockBar = $("unlockBar"), viewerCover = $("viewerCover"), resetCoverBtn = $("resetCover");
 
   /* ---------- state ---------- */
   let actresses = [], actressPage = 1, selectedLetter = "ALL";
@@ -69,7 +69,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pinInput.value === DEMO_PIN) { try { sessionStorage.setItem("gallery-pin-ok", "1"); } catch (_) {} unlockUi(); }
     else { pinError.textContent = "Incorrect PIN. Please try again."; pinInput.value = ""; pinInput.focus(); }
   });
-  lockBtn.addEventListener("click", () => { try { sessionStorage.removeItem("gallery-pin-ok"); } catch (_) {} if (viewerOpen) closeViewer(); lockUi(); });
+  lockBtn.addEventListener("click", () => lockNow());
 
   /* ---------- connection status ---------- */
   let everSignedIn = false, lastConn = null;
@@ -138,14 +138,24 @@ document.addEventListener("DOMContentLoaded", () => {
   const urlCache = new Map(), queue = []; let active = 0;
   function pump() { while (active < MAX_PARALLEL && queue.length) { const j = queue.shift(); active++; j.fn().then(j.res, j.rej).finally(() => { active--; pump(); }); } }
   const limited = fn => new Promise((res, rej) => { queue.push({ fn, res, rej }); pump(); });
-  function getImageUrl(record, priority = false) {
-    const id = record.driveFileId; if (urlCache.has(id)) return urlCache.get(id);
+  let lockEpoch = 0;                       // bumps on every lock so in-flight decrypts can't leak plaintext afterwards
+  function getBlobUrl(fileId, priority = false) {
+    if (urlCache.has(fileId)) return urlCache.get(fileId);
     const run = async () => {
       if (!password) throw coded("Locked", "LOCKED");
-      const enc = await API().getEncryptedFile(id); const blob = await decryptPG02(enc); return URL.createObjectURL(blob);
+      const epoch = lockEpoch;
+      const enc = await API().getEncryptedFile(fileId); const blob = await decryptPG02(enc);
+      if (epoch !== lockEpoch) throw coded("Locked", "LOCKED");
+      return URL.createObjectURL(blob);
     };
     const p = priority ? run() : limited(run);
-    urlCache.set(id, p); p.catch(() => urlCache.delete(id)); return p;
+    urlCache.set(fileId, p); p.catch(() => urlCache.delete(fileId)); return p;
+  }
+  const getImageUrl = (record, priority = false) => getBlobUrl(record.driveFileId, priority);
+  // Small encrypted thumbnail when one exists (fast); full photo otherwise or if the thumbnail can't be read.
+  function getThumbUrl(record, priority = false) {
+    if (!record.thumbFileId) return getImageUrl(record, priority);
+    return getBlobUrl(record.thumbFileId, priority).catch(e => { if (e.code === "LOCKED" || e.code === "DECRYPT") throw e; return getImageUrl(record, priority); });
   }
   const friendlyError = e => e.code === "LOCKED" ? "Locked · tap to unlock" : e.code === "DECRYPT" ? "Wrong password" : (e.message || "Could not load").slice(0, 80);
 
@@ -280,7 +290,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const media = card.querySelector(".card-media");
       try {
         const records = await API().getImagesForActress(a.id); if (!records.length) return;
-        const url = await getImageUrl(records[0]);
+        const cover = (a.coverImageId && records.find(r => r.id === a.coverImageId)) || records[0];   // chosen cover, else first photo
+        const url = await getThumbUrl(cover);
         const img = new Image(); img.alt = `${a.name} cover`; img.decoding = "async"; img.className = "fade-in"; img.onload = () => img.classList.add("loaded"); img.src = url; media.appendChild(img);
       } catch (_) { /* placeholder stays */ }
     };
@@ -316,7 +327,7 @@ document.addEventListener("DOMContentLoaded", () => {
     galleryList.hidden = true; detail.hidden = false;
     if (!detailOpen) { history.pushState({ v: "detail" }, ""); detailPushed = true; }
     detailOpen = true;
-    $("detailActressName").textContent = actress.name; $("detailActressCount").textContent = `${(Number(actress.imageCount) || 0).toLocaleString()} images`;
+    resetCoverBtn.hidden = !actress.coverImageId; $("detailActressName").textContent = actress.name; $("detailActressCount").textContent = `${(Number(actress.imageCount) || 0).toLocaleString()} images`;
     photoGrid.replaceChildren(); photoPager.replaceChildren(); detailMessage.hidden = false; detailMessage.textContent = "Loading image records…";
     window.scrollTo({ top: 0 });
     try { photoRecords = await API().getImagesForActress(actress.id); $("detailActressCount").textContent = `${photoRecords.length.toLocaleString()} images`; renderPhotos(); }
@@ -346,7 +357,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function loadPhotoTile(tile) {
     const record = tileRecord.get(tile); if (!record) return;
     try {
-      const url = await getImageUrl(record);
+      const url = await getThumbUrl(record);
       const img = new Image(); img.alt = "Gallery photo"; img.decoding = "async"; img.className = "fade-in"; img.onload = () => img.classList.add("loaded"); img.src = url;
       tile.classList.remove("is-loading"); tile.replaceChildren(img);
     } catch (e) { tile.classList.remove("is-loading"); tile.replaceChildren(el("span", "photo-placeholder", friendlyError(e))); }
@@ -395,6 +406,7 @@ document.addEventListener("DOMContentLoaded", () => {
     viewerCaption.textContent = `${actressName(record.actressId)} · ${viewerIndex + 1} of ${viewerList.length}`;
     viewerFav.dataset.favKey = fk("photo", record.id); setFavButtonState(viewerFav, favoriteItems.has(viewerFav.dataset.favKey));
     viewerPrev.disabled = viewerIndex <= 0; viewerNext.disabled = viewerIndex >= viewerList.length - 1;
+    updateCoverButton(record);
     try {
       const url = await getImageUrl(record, true); if (token !== viewerToken) return;
       viewerImage.onload = () => { if (token === viewerToken) viewerImage.classList.add("loaded"); }; viewerImage.src = url; viewerSpinner.hidden = true;
@@ -407,6 +419,30 @@ document.addEventListener("DOMContentLoaded", () => {
     if (viewerPushed) { viewerPushed = false; ignorePop++; history.back(); }
   }
   $("viewerClose").addEventListener("click", closeViewer); viewerPrev.addEventListener("click", () => stepViewer(-1)); viewerNext.addEventListener("click", () => stepViewer(1));
+  function updateCoverButton(record) {
+    const a = actressById(record.actressId), isCover = !!a && a.coverImageId === record.id;
+    viewerCover.classList.toggle("is-cover", isCover); viewerCover.disabled = !a || isCover;
+    viewerCover.lastElementChild.textContent = isCover ? "✓ Cover" : "Set as cover";
+  }
+  function refreshCardCover(actressId) {
+    document.querySelectorAll(".actress-card").forEach(card => {
+      if (card.dataset.actressId === String(actressId)) { card.querySelector(".card-media img")?.remove(); delete card.dataset.coverLoaded; }
+    });
+    observeCovers(actressGrid); observeCovers($("favActressGrid"));
+  }
+  async function changeCover(actressId, imageId) {
+    const a = actressById(actressId); if (!a) return;
+    if (!signedIn()) { toast("Sign in with Google to change the cover.", "error"); return; }
+    try { await API().setActressCover(a.id, imageId); a.coverImageId = imageId; refreshCardCover(a.id); toast(imageId ? `Cover updated for ${a.name}.` : `Cover reset for ${a.name}.`, "success", 2800); return true; }
+    catch (e) { toast(`Couldn't change cover: ${e.message || e}`, "error", 6500); return false; }
+  }
+  viewerCover.addEventListener("click", async () => {
+    const r = viewerList[viewerIndex]; if (!r) return; viewerCover.disabled = true;
+    await changeCover(r.actressId, r.id); if (viewerList[viewerIndex] === r) updateCoverButton(r);
+  });
+  resetCoverBtn.addEventListener("click", async () => {
+    if (!selectedActress) return; const ok = await changeCover(selectedActress.id, ""); if (ok) resetCoverBtn.hidden = true;
+  });
   viewerFav.addEventListener("click", () => { const r = viewerList[viewerIndex]; if (r) toggleFavorite("photo", r.id, photoLabel(r)); });
   viewer.addEventListener("click", e => { if (e.target === viewer || e.target.classList.contains("viewer-stage")) closeViewer(); });
   document.addEventListener("keydown", e => {
@@ -482,6 +518,33 @@ document.addEventListener("DOMContentLoaded", () => {
       $("uploadProgress").value = 100; $("uploadPercent").textContent = "100%"; newActressName.value = ""; encryptedFiles.value = ""; await refreshCatalogue(false);
     } catch (err) { console.error("Gallery upload failed:", err); setUploadMessage(err.message || "Upload failed. Check the browser console.", "error"); }
     finally { uploadSubmit.disabled = false; clearUpload.disabled = false; }
+  });
+
+  /* ---------- lock: wipes decrypted photos from memory, then shows the PIN screen ---------- */
+  function lockNow() {
+    if (document.body.classList.contains("locked")) return;
+    lockEpoch++;
+    if (viewerOpen) closeViewer();
+    urlCache.forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {})); urlCache.clear(); queue.length = 0;
+    setPassword("");                                         // forgets the password and derived keys
+    document.querySelectorAll(".card-media img,.photo-tile img").forEach(i => i.remove());
+    viewerImage.removeAttribute("src");
+    if (detailOpen) closeDetail(true);
+    photoGrid.replaceChildren(); $("favPhotoGrid").replaceChildren();
+    try { sessionStorage.removeItem("gallery-pin-ok"); } catch (_) {}
+    lockUi(); renderActresses(); if (currentTab === "favorites") renderFavorites();
+  }
+  const autoLockSelect = $("autoLockSelect"); let autoLockMs = 300000;
+  try { const v = localStorage.getItem("gallery-autolock"); if (v !== null && [...autoLockSelect.options].some(o => o.value === v)) autoLockMs = Number(v); } catch (_) {}
+  autoLockSelect.value = String(autoLockMs);
+  autoLockSelect.addEventListener("change", () => { autoLockMs = Number(autoLockSelect.value); lastActivity = Date.now(); try { localStorage.setItem("gallery-autolock", String(autoLockMs)); } catch (_) {} });
+  const HIDDEN_LOCK_MS = 45000; let lastActivity = Date.now(), hiddenAt = 0, hiddenTimer = null;
+  ["pointerdown", "keydown", "touchstart", "wheel", "scroll"].forEach(ev => window.addEventListener(ev, () => { lastActivity = Date.now(); }, { passive: true, capture: true }));
+  setInterval(() => { if (autoLockMs && Date.now() - lastActivity > autoLockMs) lockNow(); }, 10000);
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(hiddenTimer);
+    if (document.hidden) { hiddenAt = Date.now(); if (autoLockMs) hiddenTimer = setTimeout(() => { if (document.hidden) lockNow(); }, HIDDEN_LOCK_MS); }
+    else { if (autoLockMs && hiddenAt && Date.now() - hiddenAt > HIDDEN_LOCK_MS) lockNow(); hiddenAt = 0; lastActivity = Date.now(); }
   });
 
   /* ---------- init ---------- */
