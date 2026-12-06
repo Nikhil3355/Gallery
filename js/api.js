@@ -356,6 +356,153 @@ const GalleryAPI = (() => {
     await put(`${CONFIG.actressesSheet}!${colLetter(ci)}${table.rowNums[pos]}`, String(imageId || ""));
   }
 
+  /* ================= Photo / actress management ================= */
+  const sheetIdCache = new Map();
+  async function getSheetIdByTitle(title) {
+    if (!sheetIdCache.has(title)) {
+      const meta = await (await googleFetch(`${sheetsBase()}?fields=sheets.properties(sheetId,title)`)).json();
+      (meta.sheets || []).forEach(sh => sheetIdCache.set(sh.properties.title, sh.properties.sheetId));
+    }
+    if (!sheetIdCache.has(title)) throw new Error(`Sheet '${title}' was not found.`);
+    return sheetIdCache.get(title);
+  }
+  async function pool(items, fn, size = 4) {
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => { while (next < items.length) await fn(items[next++]); }));
+  }
+  // cells: [{col (0-based), row (1-based), value}] -> written in batches
+  async function updateCells(sheetName, cells) {
+    for (let i = 0; i < cells.length; i += 200) {
+      const chunk = cells.slice(i, i + 200);
+      await googleFetch(`${sheetsBase()}/values:batchUpdate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ valueInputOption: "RAW", data: chunk.map(c => ({ range: `${sheetName}!${colLetter(c.col)}${c.row}`, values: [[c.value]] })) })
+      });
+    }
+  }
+  // rowNums: 1-based sheet rows. Deleted bottom-up so row numbers stay valid.
+  async function deleteSheetRows(sheetName, rowNums) {
+    const sheetId = await getSheetIdByTitle(sheetName);
+    const requests = [...new Set(rowNums)].sort((a, b) => b - a).map(r => ({ deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: r - 1, endIndex: r } } }));
+    for (let i = 0; i < requests.length; i += 100) {
+      await googleFetch(`${sheetsBase()}:batchUpdate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests: requests.slice(i, i + 100) }) });
+    }
+  }
+  const setTrashed = (fileId, trashed) => googleFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed })
+  });
+  function imageRowsByDriveId(table, driveIds) {
+    const di = colIndex(table.headers, ["DriveFileID"]), want = new Set(driveIds.map(String)), out = [];
+    table.rows.forEach((row, i) => { const id = String(row[di] || ""); if (want.has(id)) out.push({ row, num: table.rowNums[i], driveId: id }); });
+    return out;
+  }
+  function findActressRow(table, actressId) {
+    const idI = colIndex(table.headers, ["ActressID"]), nameI = colIndex(table.headers, ["ActressName", "Name"]);
+    return table.rows.findIndex(r => ((idI >= 0 ? String(r[idI] || "") : "") || String(r[nameI] || "").trim()) === String(actressId));
+  }
+  // Removes favourite rows of one type (queued with the other favourite writes).
+  function removeFavorites(type, ids) {
+    const run = async () => {
+      const { items } = await readFavoriteRows(); const want = new Set(ids.map(String));
+      const rows = items.filter(i => i.type === type && want.has(i.id)).map(i => i.rowIndex).sort((a, b) => b - a);
+      for (let i = 0; i < rows.length; i += 100) {
+        const requests = rows.slice(i, i + 100).map(r => ({ deleteDimension: { range: { sheetId: favSheetId, dimension: "ROWS", startIndex: r, endIndex: r + 1 } } }));
+        await googleFetch(`${sheetsBase()}:batchUpdate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests }) });
+      }
+    };
+    const p = favQueue.then(run, run); favQueue = p.catch(() => {}); return p;
+  }
+  async function clearCoversFor(imageIds) {
+    const t = await getSheetTable(CONFIG.actressesSheet), ci = colIndex(t.headers, ["CoverImageID"]); if (ci < 0) return;
+    const want = new Set(imageIds.map(String)), cells = [];
+    t.rows.forEach((r, i) => { if (want.has(String(r[ci] || ""))) cells.push({ col: ci, row: t.rowNums[i], value: "" }); });
+    await updateCells(CONFIG.actressesSheet, cells);
+  }
+
+  // Delete: sheet rows go first, then the Drive files move to Trash (restorable). Returns a snapshot for Undo.
+  async function deleteImages(records) {
+    const t = await getSheetTable(CONFIG.imagesSheet); imageRecordsCache = null;
+    const hits = imageRowsByDriveId(t, records.map(r => r.driveFileId));
+    if (!hits.length) throw new Error("Those photos were not found in the Images sheet (already deleted?). Refresh and try again.");
+    const ti = colIndex(t.headers, ["ThumbFileID"]);
+    const snapshot = { rows: hits.map(h => ({ values: t.headers.map((_, i) => String(h.row[i] ?? "")), driveId: h.driveId, thumbId: ti >= 0 ? String(h.row[ti] || "") : "" })) };
+    await deleteSheetRows(CONFIG.imagesSheet, hits.map(h => h.num));
+    let trashFailed = 0;
+    await pool(snapshot.rows.flatMap(r => [r.driveId, r.thumbId]).filter(Boolean), async id => { try { await setTrashed(id, true); } catch (_) { trashFailed++; } });
+    try { await removeFavorites("photo", records.map(r => r.id)); } catch (_) {}
+    try { await clearCoversFor(records.map(r => r.id)); } catch (_) {}
+    return { deleted: hits.length, trashFailed, snapshot };
+  }
+  async function restoreImages(snapshot) {
+    await pool(snapshot.rows.flatMap(r => [r.driveId, r.thumbId]).filter(Boolean), async id => { try { await setTrashed(id, false); } catch (_) {} });
+    const t = await getSheetTable(CONFIG.imagesSheet), di = colIndex(t.headers, ["DriveFileID"]), have = new Set(t.rows.map(r => String(r[di] || "")));
+    const rows = snapshot.rows.filter(r => !have.has(r.driveId)).map(r => r.values);       // never create duplicates
+    if (rows.length) {
+      await googleFetch(`${sheetsBase()}/values/${encodeURIComponent(CONFIG.imagesSheet + "!A:Z")}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: rows })
+      });
+    }
+    imageRecordsCache = null; return { restored: rows.length };
+  }
+
+  // Move: only changes ActressID on the photo rows. pairs: [{driveFileId, actressId}]. Returns the previous owners for Undo.
+  async function assignImages(pairs) {
+    const t = await getSheetTable(CONFIG.imagesSheet), ai = colIndex(t.headers, ["ActressID"]);
+    if (ai < 0) throw new Error("The Images sheet has no ActressID column.");
+    const target = new Map(pairs.map(p => [String(p.driveFileId), String(p.actressId)]));
+    const hits = imageRowsByDriveId(t, [...target.keys()]);
+    if (!hits.length) throw new Error("Those photos were not found in the Images sheet. Refresh and try again.");
+    const previous = hits.map(h => ({ driveFileId: h.driveId, actressId: String(h.row[ai] || "") }));
+    await updateCells(CONFIG.imagesSheet, hits.map(h => ({ col: ai, row: h.num, value: target.get(h.driveId) })));
+    imageRecordsCache = null; return { moved: hits.length, previous };
+  }
+  const moveImages = (records, actressId) => assignImages(records.map(r => ({ driveFileId: r.driveFileId, actressId })));
+
+  async function renameActress(actressId, newName) {
+    const clean = String(newName || "").replace(/\s+/g, " ").trim();
+    if (!clean) throw new Error("Enter a name."); if (clean.length > 120) throw new Error("That name is too long (120 characters max).");
+    const t = await getSheetTable(CONFIG.actressesSheet), pos = findActressRow(t, actressId);
+    const idI = colIndex(t.headers, ["ActressID"]), nameI = colIndex(t.headers, ["ActressName", "Name"]), sortI = colIndex(t.headers, ["SortName"]);
+    if (pos < 0) throw new Error("That actress was not found in the sheet. Refresh the gallery and try again.");
+    if (idI < 0 || !String(t.rows[pos][idI] || "").trim()) throw new Error("This actress has no ActressID in the sheet, so renaming would break her photos. Add an ActressID first.");
+    const dup = t.rows.findIndex((r, i) => i !== pos && String(r[nameI] || "").trim().toLocaleLowerCase() === clean.toLocaleLowerCase());
+    if (dup >= 0) { const e = new Error(`"${clean}" already exists.`); e.code = "DUPLICATE"; e.existingId = String(t.rows[dup][idI] || "") || String(t.rows[dup][nameI] || "").trim(); throw e; }
+    const cells = [{ col: nameI, row: t.rowNums[pos], value: clean }];
+    if (sortI >= 0) cells.push({ col: sortI, row: t.rowNums[pos], value: clean.toLocaleLowerCase() });
+    await updateCells(CONFIG.actressesSheet, cells); return clean;
+  }
+  // Merge: move every photo of source into target, then remove the (now empty) source actress.
+  async function mergeActresses(sourceId, targetId) {
+    if (String(sourceId) === String(targetId)) throw new Error("Choose two different actresses.");
+    const it = await getSheetTable(CONFIG.imagesSheet), ai = colIndex(it.headers, ["ActressID"]);
+    if (ai < 0) throw new Error("The Images sheet has no ActressID column.");
+    const cells = []; it.rows.forEach((r, i) => { if (String(r[ai] || "") === String(sourceId)) cells.push({ col: ai, row: it.rowNums[i], value: String(targetId) }); });
+    await updateCells(CONFIG.imagesSheet, cells); imageRecordsCache = null;
+    const at = await getSheetTable(CONFIG.actressesSheet), pos = findActressRow(at, sourceId);
+    if (pos >= 0) await deleteSheetRows(CONFIG.actressesSheet, [at.rowNums[pos]]);
+    try { await removeFavorites("actress", [String(sourceId)]); } catch (_) {}
+    return { moved: cells.length };
+  }
+  // Accepts "@name", "name" or a profile link. Empty input removes the link.
+  async function setInstagram(actressId, input) {
+    const raw = String(input || "").trim(); let username = "";
+    if (raw) {
+      if (/instagram\.com/i.test(raw)) { try { username = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).pathname.split("/").filter(Boolean)[0] || ""; } catch (_) {} }
+      else username = raw.replace(/^@/, "");
+      if (!/^[A-Za-z0-9._]{1,30}$/.test(username)) throw new Error("That doesn't look like an Instagram username or profile link.");
+    }
+    const t = await getSheetTable(CONFIG.actressesSheet), pos = findActressRow(t, actressId);
+    if (pos < 0) throw new Error("That actress was not found in the sheet. Refresh the gallery and try again.");
+    let uCol = colIndex(t.headers, ["InstagramUsername", "InstagramHandle", "Instagram"]); const lCol = colIndex(t.headers, ["InstagramURL", "InstagramLink", "InstagramProfileURL"]);
+    if (uCol < 0 && lCol < 0) {
+      uCol = t.headers.length; if (uCol > 25) throw new Error("The Actresses sheet has no free column for the Instagram link.");
+      await updateCells(CONFIG.actressesSheet, [{ col: uCol, row: t.headerRow, value: "InstagramUsername" }]);
+    }
+    const cells = [], row = t.rowNums[pos], url = username ? `https://www.instagram.com/${username}/` : "";
+    if (uCol >= 0) cells.push({ col: uCol, row, value: username }); if (lCol >= 0) cells.push({ col: lCol, row, value: url });
+    await updateCells(CONFIG.actressesSheet, cells); return { username, url };
+  }
+
   async function getEncryptedFile(driveFileId) {
     if (!driveFileId) throw new Error("Missing Drive file ID.");
     const response = await googleFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`);
@@ -447,7 +594,7 @@ const GalleryAPI = (() => {
     return completed;
   }
 
-  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, setActressCover, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
+  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, setActressCover, deleteImages, restoreImages, moveImages, assignImages, renameActress, mergeActresses, setInstagram, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
 })();
 
 window.GalleryAPI = GalleryAPI;

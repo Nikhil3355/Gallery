@@ -15,10 +15,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const fk = (type, id) => `${type}:${id}`;
 
   const toastBox = $("toasts");
-  function toast(message, type = "info", ms = 4200) {
-    const t = el("div", `toast ${type}`, message); toastBox.appendChild(t);
-    requestAnimationFrame(() => t.classList.add("show"));
-    setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, ms);
+  function toast(message, type = "info", ms = 4200, action = null) {
+    const t = el("div", `toast ${type}`); t.appendChild(el("span", "", message)); toastBox.appendChild(t);
+    const close = () => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); };
+    if (action) { const b = el("button", "toast-action", action.label); b.type = "button"; b.addEventListener("click", () => { close(); action.onClick(); }); t.appendChild(b); }
+    requestAnimationFrame(() => t.classList.add("show")); setTimeout(close, ms);
+  }
+  function busyToast(message) {
+    const t = el("div", "toast show busy"); t.appendChild(el("span", "", message)); toastBox.appendChild(t);
+    return () => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); };
   }
 
   /* ---------- element refs ---------- */
@@ -322,7 +327,7 @@ document.addEventListener("DOMContentLoaded", () => {
     markViewed(viewedKey(actress.id));
     if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
     if (!(await ensurePassword())) return;
-    selectedActress = actress; photoPage = 1; photoFilter = "all"; syncSegments();
+    setManaging(false); selectedActress = actress; photoPage = 1; photoFilter = "all"; syncSegments();
     detailOrigin = currentTab; showPanel("gallery");
     galleryList.hidden = true; detail.hidden = false;
     if (!detailOpen) { history.pushState({ v: "detail" }, ""); detailPushed = true; }
@@ -334,7 +339,7 @@ document.addEventListener("DOMContentLoaded", () => {
     catch (e) { detailMessage.textContent = `Could not load image records: ${e.message}`; }
   }
   function closeDetail(restoreTab = true) {
-    if (!detailOpen) return; detailOpen = false; selectedActress = null; detail.hidden = true; galleryList.hidden = false;
+    if (!detailOpen) return; setManaging(false); detailOpen = false; selectedActress = null; detail.hidden = true; galleryList.hidden = false;
     photoGrid.replaceChildren(); photoPager.replaceChildren();
     if (detailPushed) { detailPushed = false; ignorePop++; history.back(); }
     if (restoreTab) showPanel(detailOrigin); renderActresses();
@@ -349,8 +354,10 @@ document.addEventListener("DOMContentLoaded", () => {
   function createPhotoCard(record, list, index, label) {
     const wrap = el("div", "photo-card"), tile = el("button", "photo-tile is-loading"); tile.type = "button"; tile.setAttribute("aria-label", `Open photo ${index + 1}`);
     tile.appendChild(el("span", "photo-placeholder", "Loading…")); tileRecord.set(tile, record);
-    tile.addEventListener("click", () => openViewer(list, index));
-    wrap.append(tile, makeFavButton("photo", record.id, label));
+    const chk = el("span", "sel-check", "✓"); chk.setAttribute("aria-hidden", "true");
+    if (selected.has(record.driveFileId)) wrap.classList.add("selected");
+    tile.addEventListener("click", () => { if (managing) toggleSelect(wrap, record); else openViewer(list, index); });
+    wrap.append(tile, chk, makeFavButton("photo", record.id, label));
     if (photoObserver) photoObserver.observe(tile); else loadPhotoTile(tile);
     return wrap;
   }
@@ -446,7 +453,8 @@ document.addEventListener("DOMContentLoaded", () => {
   viewerFav.addEventListener("click", () => { const r = viewerList[viewerIndex]; if (r) toggleFavorite("photo", r.id, photoLabel(r)); });
   viewer.addEventListener("click", e => { if (e.target === viewer || e.target.classList.contains("viewer-stage")) closeViewer(); });
   document.addEventListener("keydown", e => {
-    if (!viewerOpen) return;
+    if (!$("dialogModal").hidden) { if (e.key === "Escape") $("dialogCancel").click(); return; }
+    if (!viewerOpen || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "Escape") closeViewer(); else if (e.key === "ArrowLeft") stepViewer(-1); else if (e.key === "ArrowRight") stepViewer(1);
     else if (e.key.toLowerCase() === "f") viewerFav.click();
   });
@@ -520,10 +528,168 @@ document.addEventListener("DOMContentLoaded", () => {
     finally { uploadSubmit.disabled = false; clearUpload.disabled = false; }
   });
 
+  /* ---------- generic dialog: confirm / text fields / actress picker ---------- */
+  const dialogModal = $("dialogModal"), dialogForm = $("dialogForm");
+  function openDialog({ title, text = "", fields = [], confirm = "OK", danger = false }) {
+    return new Promise(resolve => {
+      $("dialogTitle").textContent = title; $("dialogText").textContent = text; $("dialogText").hidden = !text; $("dialogError").textContent = "";
+      const box = $("dialogFields"); box.replaceChildren(); const inputs = {};
+      fields.forEach(f => {
+        const lab = el("label", "", f.label); lab.style.marginTop = "14px"; box.appendChild(lab);
+        if (f.picker) {
+          let chosen = ""; const search = el("input", "input"); search.type = "text"; search.placeholder = "Search actresses…"; const list = el("div", "picker-list");
+          const draw = () => {
+            list.replaceChildren(); const q = search.value.trim().toLocaleLowerCase();
+            f.options.filter(o => o.name.toLocaleLowerCase().includes(q)).slice(0, 80).forEach(o => {
+              const b = el("button", "picker-item" + (o.id === chosen ? " active" : ""), o.name); b.type = "button"; b.addEventListener("click", () => { chosen = o.id; draw(); }); list.appendChild(b);
+            });
+            if (!list.children.length) list.appendChild(el("div", "photo-placeholder", "No matches"));
+          };
+          search.addEventListener("input", draw); draw(); box.append(search, list); inputs[f.name] = { get value() { return chosen; } };
+        } else {
+          const inp = el("input", "input"); inp.type = "text"; inp.value = f.value || ""; inp.maxLength = f.maxLength || 120; inp.placeholder = f.placeholder || ""; box.appendChild(inp); inputs[f.name] = inp;
+        }
+      });
+      $("dialogConfirm").textContent = confirm; $("dialogConfirm").className = "btn " + (danger ? "btn-danger" : "btn-primary");
+      dialogModal.hidden = false; const first = box.querySelector("input"); if (first) setTimeout(() => first.focus(), 40); else setTimeout(() => $("dialogConfirm").focus(), 40);
+      const close = v => { dialogModal.hidden = true; dialogForm.onsubmit = null; $("dialogCancel").onclick = null; resolve(v); };
+      dialogForm.onsubmit = e => {
+        e.preventDefault(); const vals = {}; for (const k in inputs) vals[k] = inputs[k].value;
+        if (fields.some(f => f.required && !String(vals[f.name] || "").trim())) { $("dialogError").textContent = fields.some(f => f.picker && f.required) ? "Choose an actress first." : "Please fill this in."; return; }
+        close(vals);
+      };
+      $("dialogCancel").onclick = () => close(null);
+    });
+  }
+
+  /* ---------- Manage mode: selection ---------- */
+  let managing = false; const selected = new Map();       // driveFileId -> record
+  function updateSelectionBar() {
+    const n = selected.size, show = managing && n > 0;
+    $("selectionBar").hidden = !show; document.body.classList.toggle("has-selbar", show); $("selCount").textContent = `${n} selected`;
+  }
+  function clearSelection() { selected.clear(); document.querySelectorAll(".photo-card.selected").forEach(c => c.classList.remove("selected")); updateSelectionBar(); }
+  function setManaging(on) {
+    managing = !!on; document.body.classList.toggle("managing", managing);
+    $("manageToggle").textContent = managing ? "✓ Done" : "✎ Manage"; $("manageTools").hidden = !managing; if (!managing) clearSelection(); else updateSelectionBar();
+  }
+  function toggleSelect(wrap, record) {
+    const k = record.driveFileId; if (selected.has(k)) { selected.delete(k); wrap.classList.remove("selected"); } else { selected.set(k, record); wrap.classList.add("selected"); }
+    updateSelectionBar();
+  }
+  $("manageToggle").addEventListener("click", () => { if (!signedIn()) { toast("Sign in with Google first.", "error"); return; } setManaging(!managing); });
+  $("selCancel").addEventListener("click", clearSelection);
+  $("selAll").addEventListener("click", () => {
+    const list = displayedRecords(), start = (photoPage - 1) * PHOTO_PAGE_SIZE; list.slice(start, start + PHOTO_PAGE_SIZE).forEach(r => selected.set(r.driveFileId, r));
+    document.querySelectorAll("#photoGrid .photo-card").forEach(c => c.classList.add("selected")); updateSelectionBar();
+  });
+  $("selDelete").addEventListener("click", () => deletePhotos([...selected.values()]));
+  $("selMove").addEventListener("click", () => movePhotos([...selected.values()]));
+
+  /* ---------- Manage mode: operations ---------- */
+  async function afterMutation() {                           // re-read sheets and refresh whatever is on screen
+    await refreshCatalogue(false);
+    if (selectedActress) { const a = actressById(selectedActress.id); if (a) { selectedActress = a; $("detailActressName").textContent = a.name; resetCoverBtn.hidden = !a.coverImageId; } }
+    if (detailOpen && selectedActress) {
+      try { photoRecords = await API().getImagesForActress(selectedActress.id); $("detailActressCount").textContent = `${photoRecords.length.toLocaleString()} images`; renderPhotos(); }
+      catch (e) { toast(`Could not reload photos: ${e.message}`, "error", 6000); }
+    } else if (currentTab === "favorites") renderFavorites();
+  }
+  const plural = n => `${n} photo${n === 1 ? "" : "s"}`;
+
+  async function deletePhotos(records) {
+    if (!records.length) return false;
+    if (!signedIn()) { toast("Sign in with Google first.", "error"); return false; }
+    const n = records.length;
+    const ok = await openDialog({ title: `Delete ${plural(n)}?`, text: "The encrypted files move to your Google Drive Trash (restorable for 30 days) and disappear from the gallery. You'll have a few seconds to undo.", confirm: "Delete", danger: true });
+    if (!ok) return false;
+    const favs = records.filter(r => favoriteItems.has(fk("photo", r.id))).map(r => ({ id: r.id, name: photoLabel(r) }));
+    const done = busyToast(`Deleting ${plural(n)}…`); let result;
+    try { result = await API().deleteImages(records); } catch (e) { done(); toast(`Couldn't delete: ${e.message || e}`, "error", 7000); return false; }
+    done();
+    const gone = new Set(records.map(r => r.driveFileId)); photoRecords = photoRecords.filter(r => !gone.has(r.driveFileId));
+    records.forEach(r => { const key = fk("photo", r.id); favoriteItems.delete(key); syncFavButtons(key); selected.delete(r.driveFileId); const a = actressById(r.actressId); if (a && a.coverImageId === r.id) a.coverImageId = ""; });
+    updateSelectionBar();
+    toast(`Deleted ${plural(result.deleted)}.` + (result.trashFailed ? ` ${result.trashFailed} file(s) could not be moved to Trash and are still in Drive.` : ""), "success", 10000, {
+      label: "Undo", onClick: async () => {
+        const d = busyToast("Restoring…");
+        try {
+          await API().restoreImages(result.snapshot);
+          await Promise.all(favs.map(f => { favoriteItems.set(fk("photo", f.id), { type: "photo", id: f.id, name: f.name }); return API().setFavorite("photo", f.id, f.name, true).catch(() => {}); }));
+          d(); toast("Photos restored.", "success", 3000); await afterMutation();
+        } catch (e) { d(); toast(`Undo failed: ${e.message || e}`, "error", 7000); }
+      }
+    });
+    await afterMutation(); return true;
+  }
+
+  async function movePhotos(records) {
+    if (!records.length) return false;
+    if (!signedIn()) { toast("Sign in with Google first.", "error"); return false; }
+    const n = records.length, from = new Set(records.map(r => String(r.actressId)));
+    const options = actresses.filter(a => !(from.size === 1 && from.has(String(a.id)))).map(a => ({ id: a.id, name: a.name }));
+    const res = await openDialog({ title: `Move ${plural(n)}`, text: "Choose the actress they should belong to. Nothing is re-uploaded.", fields: [{ name: "target", label: "Move to", picker: true, options, required: true }], confirm: "Move" });
+    if (!res) return false; const target = actressById(res.target); if (!target) return false;
+    const done = busyToast(`Moving ${plural(n)}…`); let out;
+    try { out = await API().moveImages(records, target.id); } catch (e) { done(); toast(`Couldn't move: ${e.message || e}`, "error", 7000); return false; }
+    done();
+    for (const r of records) {                                // a moved cover photo no longer belongs to its old owner
+      const src = actressById(r.actressId); if (src && src.coverImageId === r.id) { src.coverImageId = ""; API().setActressCover(src.id, "").catch(() => {}); }
+      r.actressId = target.id; selected.delete(r.driveFileId);
+    }
+    if (detailOpen && selectedActress) photoRecords = photoRecords.filter(r => String(r.actressId) === String(selectedActress.id));
+    updateSelectionBar();
+    toast(`Moved ${plural(out.moved)} to ${target.name}.`, "success", 10000, {
+      label: "Undo", onClick: async () => {
+        const d = busyToast("Undoing…");
+        try { await API().assignImages(out.previous); d(); toast("Move undone.", "success", 3000); await afterMutation(); }
+        catch (e) { d(); toast(`Undo failed: ${e.message || e}`, "error", 7000); }
+      }
+    });
+    await afterMutation(); return true;
+  }
+
+  $("renameActress").addEventListener("click", async () => {
+    const a = selectedActress; if (!a) return;
+    const res = await openDialog({ title: "Rename actress", fields: [{ name: "name", label: "Actress name", value: a.name, required: true }], confirm: "Save" }); if (!res) return;
+    const name = res.name.replace(/\s+/g, " ").trim(); if (name === a.name) return;
+    const done = busyToast("Renaming…");
+    try { await API().renameActress(a.id, name); done(); toast("Renamed.", "success", 2500); await afterMutation(); }
+    catch (e) {
+      done();
+      if (e.code !== "DUPLICATE") { toast(`Couldn't rename: ${e.message || e}`, "error", 7000); return; }
+      const other = actressById(e.existingId);
+      const merge = await openDialog({ title: "Merge actresses?", confirm: "Merge", danger: true,
+        text: `"${name}" already exists${other ? ` with ${plural(other.imageCount)}` : ""}. Merge all ${plural(a.imageCount)} from "${a.name}" into it? "${a.name}" will be removed from the list.` });
+      if (!merge) return; const d2 = busyToast("Merging…");
+      try { await API().mergeActresses(a.id, e.existingId); d2(); toast("Merged.", "success", 3000); closeDetail(true); await afterMutation(); }
+      catch (err) { d2(); toast(`Merge failed: ${err.message || err}`, "error", 7000); }
+    }
+  });
+
+  $("editInstagram").addEventListener("click", async () => {
+    const a = selectedActress; if (!a) return;
+    const res = await openDialog({ title: `Instagram for ${a.name}`, text: "Enter a username or a profile link. Leave it empty to remove the link.", confirm: "Save",
+      fields: [{ name: "ig", label: "Username or link", value: a.instagramUsername ? `@${a.instagramUsername}` : "", placeholder: "@username or instagram.com/username", maxLength: 200 }] });
+    if (!res) return; const done = busyToast("Saving…");
+    try { await API().setInstagram(a.id, res.ig); done(); toast("Instagram link saved.", "success", 2500); await afterMutation(); }
+    catch (e) { done(); toast(`Couldn't save: ${e.message || e}`, "error", 7000); }
+  });
+
+  /* viewer shortcuts for a single photo */
+  function afterViewerRemove(r) {
+    viewerList = viewerList.filter(x => x.driveFileId !== r.driveFileId);
+    if (!viewerList.length) { closeViewer(); return; }
+    viewerIndex = Math.min(viewerIndex, viewerList.length - 1); updateViewer();
+  }
+  $("viewerDelete").addEventListener("click", async () => { const r = viewerList[viewerIndex]; if (r && await deletePhotos([r])) afterViewerRemove(r); });
+  $("viewerMove").addEventListener("click", async () => { const r = viewerList[viewerIndex]; if (!r) return; if (await movePhotos([r])) { if (detailOpen) afterViewerRemove(r); else updateViewer(); } });
+
   /* ---------- lock: wipes decrypted photos from memory, then shows the PIN screen ---------- */
   function lockNow() {
     if (document.body.classList.contains("locked")) return;
     lockEpoch++;
+    if (!$("dialogModal").hidden) $("dialogCancel").click();
     if (viewerOpen) closeViewer();
     urlCache.forEach(p => p.then(u => URL.revokeObjectURL(u)).catch(() => {})); urlCache.clear(); queue.length = 0;
     setPassword("");                                         // forgets the password and derived keys

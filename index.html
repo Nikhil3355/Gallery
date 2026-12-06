@@ -105,6 +105,11 @@
             <h2 id="detailActressName">Actress</h2>
             <p class="muted" id="detailActressCount"></p>
           </div>
+          <button type="button" class="btn btn-soft btn-sm" id="manageToggle">✎ Manage</button>
+          <div class="manage-tools" id="manageTools" hidden>
+            <button type="button" class="btn btn-soft btn-sm" id="renameActress">Rename</button>
+            <button type="button" class="btn btn-soft btn-sm" id="editInstagram">Instagram</button>
+          </div>
           <button type="button" class="btn btn-soft btn-sm" id="resetCover" hidden title="Go back to using the first photo as the cover">Reset cover</button>
           <div class="segmented" role="group" aria-label="Show photos">
             <button type="button" class="seg active" data-filter="all" aria-pressed="true">All</button>
@@ -203,6 +208,8 @@
     <div class="viewer-top">
       <div class="viewer-caption" id="viewerCaption"></div>
       <div class="viewer-actions">
+        <button type="button" class="icon-btn" id="viewerMove" aria-label="Move photo to another actress" title="Move to another actress">⇄</button>
+        <button type="button" class="icon-btn" id="viewerDelete" aria-label="Delete photo" title="Delete photo">🗑</button>
         <button type="button" class="btn btn-soft btn-sm" id="viewerCover" title="Use this photo as the actress's cover">🖼 <span class="hide-sm">Set as cover</span></button>
         <button type="button" class="fav-btn viewer-fav" id="viewerFav" aria-pressed="false" aria-label="Add to favourites"></button>
         <button type="button" class="icon-btn" id="viewerClose" aria-label="Close image viewer">✕</button>
@@ -229,6 +236,26 @@
         <button type="button" class="btn btn-soft" id="unlockCancel">Not now</button>
         <button type="submit" class="btn btn-primary">Unlock</button>
       </div>
+    </form>
+  </div>
+
+  <!-- Multi-select action bar (Manage mode) -->
+  <div class="selection-bar" id="selectionBar" hidden>
+    <span id="selCount" class="sel-count">0 selected</span>
+    <button type="button" class="btn btn-soft btn-sm" id="selAll">Select page</button>
+    <button type="button" class="btn btn-soft btn-sm" id="selMove">⇄ Move</button>
+    <button type="button" class="btn btn-danger btn-sm" id="selDelete">🗑 Delete</button>
+    <button type="button" class="btn btn-soft btn-sm" id="selCancel" aria-label="Clear selection">✕</button>
+  </div>
+
+  <!-- Generic dialog (confirm / text input / actress picker) -->
+  <div id="dialogModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" hidden>
+    <form id="dialogForm" class="modal-card" autocomplete="off">
+      <h2 id="dialogTitle"></h2>
+      <p class="muted" id="dialogText"></p>
+      <div id="dialogFields"></div>
+      <p class="pin-error" id="dialogError" role="alert"></p>
+      <div class="row end"><button type="button" class="btn btn-soft" id="dialogCancel">Cancel</button><button type="submit" class="btn btn-primary" id="dialogConfirm">OK</button></div>
     </form>
   </div>
 
