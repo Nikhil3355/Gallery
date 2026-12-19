@@ -307,7 +307,7 @@ const GalleryAPI = (() => {
 
   // Used by the Favourites tab: look up photo records across all actresses by ImageID.
   async function getImagesByIds(ids) {
-    const wanted = new Set((ids || []).map(String));
+    const wanted = ids ? new Set(ids.map(String)) : null;      // null = every photo
     if (!imageRecordsCache || Date.now() - imageRecordsCacheAt > 60000) {
       imageRecordsCache = await getSheetTable(CONFIG.imagesSheet);
       imageRecordsCacheAt = Date.now();
@@ -332,10 +332,11 @@ const GalleryAPI = (() => {
         encryptionVersion: idx.encryptionVersion >= 0 ? String(row[idx.encryptionVersion] || "PG02") : "PG02",
         dateAdded: idx.dateAdded >= 0 ? String(row[idx.dateAdded] || "") : ""
       };
-    }).filter(item => wanted.has(item.id) && item.driveFileId && item.encryptionVersion === "PG02")
+    }).filter(item => (!wanted || wanted.has(item.id)) && item.driveFileId && item.encryptionVersion === "PG02")
       .sort((a, b) => String(a.dateAdded).localeCompare(String(b.dateAdded)));
   }
 
+  const getAllImages = () => getImagesByIds(null);
   const colLetter = i => String.fromCharCode(65 + i);      // columns A..Z
 
   // Saves the chosen cover photo for an actress in a CoverImageID column (created on first use). Pass "" to reset.
@@ -594,7 +595,7 @@ const GalleryAPI = (() => {
     return completed;
   }
 
-  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, setActressCover, deleteImages, restoreImages, moveImages, assignImages, renameActress, mergeActresses, setInstagram, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
+  return { config: CONFIG, signIn, signOut, getCatalogue, getImagesForActress, getImagesByIds, getAllImages, setActressCover, deleteImages, restoreImages, moveImages, assignImages, renameActress, mergeActresses, setInstagram, getEncryptedFile, uploadEncryptedFiles, getFavorites, setFavorite, isSignedIn: () => authReady && !!accessToken && Date.now() < tokenExpiresAt };
 })();
 
 window.GalleryAPI = GalleryAPI;

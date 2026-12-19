@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#090a11">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gallery">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>My Gallery</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
@@ -83,6 +89,7 @@
             <option value="recent">Recently added</option>
           </select>
           <button type="button" id="refreshGalleryButton" class="btn btn-soft">↻ <span class="hide-sm">Refresh</span></button>
+          <button type="button" id="randomPhotoButton" class="btn btn-soft" title="Browse photos in random order">🎲 <span class="hide-sm">Random</span></button>
           <span class="muted small" id="lastSynced">Not synced yet</span>
         </section>
 
@@ -105,6 +112,11 @@
             <h2 id="detailActressName">Actress</h2>
             <p class="muted" id="detailActressCount"></p>
           </div>
+          <button type="button" class="btn btn-soft btn-sm" id="playActress" title="Play this actress's photos as a slideshow">▶ <span class="hide-sm">Slideshow</span></button>
+          <label class="visually-hidden" for="photoSort">Sort photos</label>
+          <select id="photoSort" class="select select-sm" aria-label="Sort photos">
+            <option value="default">Default order</option><option value="new">Newest first</option><option value="old">Oldest first</option><option value="shuffle">Shuffle</option>
+          </select>
           <button type="button" class="btn btn-soft btn-sm" id="manageToggle">✎ Manage</button>
           <div class="manage-tools" id="manageTools" hidden>
             <button type="button" class="btn btn-soft btn-sm" id="renameActress">Rename</button>
@@ -189,6 +201,11 @@
 
   <footer class="site-footer">
     <span>My Gallery</span>
+    <button type="button" class="btn btn-soft btn-sm" id="installBtn" hidden>⬇ Install app</button>
+    <label class="autolock">Slideshow
+      <select id="slideshowSelect" class="select select-sm" aria-label="Slideshow speed"><option value="3000">3 s</option><option value="5000" selected>5 s</option><option value="8000">8 s</option></select>
+    </label>
+    <label class="autolock"><input type="checkbox" id="slideshowShuffle"> Shuffle</label>
     <label class="autolock">Auto-lock
       <select id="autoLockSelect" class="select select-sm" aria-label="Auto-lock after inactivity">
         <option value="60000">1 min</option><option value="300000">5 min</option><option value="900000">15 min</option><option value="0">Off</option>
@@ -208,6 +225,7 @@
     <div class="viewer-top">
       <div class="viewer-caption" id="viewerCaption"></div>
       <div class="viewer-actions">
+        <button type="button" class="icon-btn" id="viewerPlay" aria-label="Start slideshow" title="Slideshow (space)">▶</button>
         <button type="button" class="icon-btn" id="viewerMove" aria-label="Move photo to another actress" title="Move to another actress">⇄</button>
         <button type="button" class="icon-btn" id="viewerDelete" aria-label="Delete photo" title="Delete photo">🗑</button>
         <button type="button" class="btn btn-soft btn-sm" id="viewerCover" title="Use this photo as the actress's cover">🖼 <span class="hide-sm">Set as cover</span></button>

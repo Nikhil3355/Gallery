@@ -247,10 +247,10 @@ document.addEventListener("DOMContentLoaded", () => {
   alphabet.addEventListener("click", e => {
     const b = e.target.closest("button[data-letter]"); if (!b) return;
     selectedLetter = b.dataset.letter; actressPage = 1;
-    alphabet.querySelectorAll(".letter").forEach(x => x.classList.toggle("active", x === b)); renderActresses();
+    alphabet.querySelectorAll(".letter").forEach(x => x.classList.toggle("active", x === b)); renderActresses(); saveUi();
   });
   searchInput.addEventListener("input", debounce(() => { actressPage = 1; renderActresses(); }, 120));
-  sortSelect.addEventListener("change", () => { actressPage = 1; renderActresses(); });
+  sortSelect.addEventListener("change", () => { actressPage = 1; renderActresses(); saveUi(); });
 
   function filteredSortedActresses() {
     const q = searchInput.value.trim().toLocaleLowerCase(), sort = sortSelect.value;
@@ -317,7 +317,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const box = el("div", "empty-line", msg); box.style.gridColumn = "1 / -1"; actressGrid.appendChild(box);
     }
     rows.forEach(a => actressGrid.appendChild(createActressCard(a)));
-    createPager(actressPager, actressPage, pageCount, p => { actressPage = p; renderActresses(); window.scrollTo({ top: 0 }); });
+    createPager(actressPager, actressPage, pageCount, p => { actressPage = p; renderActresses(); saveUi(); window.scrollTo({ top: 0 }); });
     observeCovers(actressGrid);
   }
 
@@ -327,8 +327,8 @@ document.addEventListener("DOMContentLoaded", () => {
     markViewed(viewedKey(actress.id));
     if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
     if (!(await ensurePassword())) return;
-    setManaging(false); selectedActress = actress; photoPage = 1; photoFilter = "all"; syncSegments();
-    detailOrigin = currentTab; showPanel("gallery");
+    setManaging(false); selectedActress = actress; photoPage = 1; photoFilter = "all"; shuffledOrder = null; syncSegments();
+    if (!detailOpen) listScrollY = window.scrollY; detailOrigin = currentTab; showPanel("gallery");
     galleryList.hidden = true; detail.hidden = false;
     if (!detailOpen) { history.pushState({ v: "detail" }, ""); detailPushed = true; }
     detailOpen = true;
@@ -343,6 +343,7 @@ document.addEventListener("DOMContentLoaded", () => {
     photoGrid.replaceChildren(); photoPager.replaceChildren();
     if (detailPushed) { detailPushed = false; ignorePop++; history.back(); }
     if (restoreTab) showPanel(detailOrigin); renderActresses();
+    if (restoreTab) { const y = listScrollY; requestAnimationFrame(() => window.scrollTo(0, y)); }      // back to exactly where you were
   }
   $("backToActresses").addEventListener("click", () => closeDetail(true));
   document.querySelectorAll(".seg").forEach(b => b.addEventListener("click", () => { photoFilter = b.dataset.filter; photoPage = 1; syncSegments(); renderPhotos(); }));
@@ -369,7 +370,15 @@ document.addEventListener("DOMContentLoaded", () => {
       tile.classList.remove("is-loading"); tile.replaceChildren(img);
     } catch (e) { tile.classList.remove("is-loading"); tile.replaceChildren(el("span", "photo-placeholder", friendlyError(e))); }
   }
-  function displayedRecords() { return photoFilter === "favorites" ? photoRecords.filter(r => favoriteItems.has(fk("photo", r.id))) : photoRecords; }
+  function displayedRecords() {
+    let list = photoFilter === "favorites" ? photoRecords.filter(r => favoriteItems.has(fk("photo", r.id))) : photoRecords;
+    if (photoSort === "new" || photoSort === "old") { const t = r => Date.parse(r.dateAdded) || 0; list = [...list].sort((a, b) => photoSort === "new" ? t(b) - t(a) : t(a) - t(b)); }
+    else if (photoSort === "shuffle") {
+      if (!shuffledOrder) shuffledOrder = new Map(photoRecords.map(r => [r.driveFileId, Math.random()]));
+      list = [...list].sort((a, b) => (shuffledOrder.get(a.driveFileId) ?? 0) - (shuffledOrder.get(b.driveFileId) ?? 0));
+    }
+    return list;
+  }
   function renderPhotos() {
     photoGrid.replaceChildren();
     const list = displayedRecords(), count = list.length, pageCount = Math.max(1, Math.ceil(count / PHOTO_PAGE_SIZE)); photoPage = Math.min(photoPage, pageCount);
@@ -408,7 +417,7 @@ document.addEventListener("DOMContentLoaded", () => {
     updateViewer();
   }
   async function updateViewer() {
-    const record = viewerList[viewerIndex]; if (!record) return; const token = ++viewerToken;
+    const record = viewerList[viewerIndex]; if (!record) return; const token = ++viewerToken; clearTimeout(slideTimer); resetZoom();
     viewerImage.classList.remove("loaded"); viewerImage.removeAttribute("src"); viewerSpinner.hidden = false;
     viewerCaption.textContent = `${actressName(record.actressId)} · ${viewerIndex + 1} of ${viewerList.length}`;
     viewerFav.dataset.favKey = fk("photo", record.id); setFavButtonState(viewerFav, favoriteItems.has(viewerFav.dataset.favKey));
@@ -416,13 +425,13 @@ document.addEventListener("DOMContentLoaded", () => {
     updateCoverButton(record);
     try {
       const url = await getImageUrl(record, true); if (token !== viewerToken) return;
-      viewerImage.onload = () => { if (token === viewerToken) viewerImage.classList.add("loaded"); }; viewerImage.src = url; viewerSpinner.hidden = true;
-    } catch (e) { if (token !== viewerToken) return; viewerSpinner.hidden = true; viewerCaption.textContent = friendlyError(e); }
+      viewerImage.onload = () => { if (token === viewerToken) { viewerImage.classList.add("loaded"); scheduleSlide(); } }; viewerImage.src = url; viewerSpinner.hidden = true;
+    } catch (e) { if (token !== viewerToken) return; viewerSpinner.hidden = true; viewerCaption.textContent = friendlyError(e); scheduleSlide(); }
     [viewerIndex + 1, viewerIndex - 1].forEach(i => { const r = viewerList[i]; if (r) getImageUrl(r).catch(() => {}); });   // preload neighbours
   }
   function stepViewer(d) { const n = viewerIndex + d; if (n < 0 || n >= viewerList.length) return; viewerIndex = n; updateViewer(); }
   function closeViewer() {
-    if (!viewerOpen) return; viewerOpen = false; viewer.hidden = true; viewerImage.removeAttribute("src"); document.body.classList.remove("viewer-open");
+    if (!viewerOpen) return; setPlaying(false); resetZoom(); viewerOpen = false; viewer.hidden = true; viewerImage.removeAttribute("src"); document.body.classList.remove("viewer-open");
     if (viewerPushed) { viewerPushed = false; ignorePop++; history.back(); }
   }
   $("viewerClose").addEventListener("click", closeViewer); viewerPrev.addEventListener("click", () => stepViewer(-1)); viewerNext.addEventListener("click", () => stepViewer(1));
@@ -451,16 +460,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!selectedActress) return; const ok = await changeCover(selectedActress.id, ""); if (ok) resetCoverBtn.hidden = true;
   });
   viewerFav.addEventListener("click", () => { const r = viewerList[viewerIndex]; if (r) toggleFavorite("photo", r.id, photoLabel(r)); });
-  viewer.addEventListener("click", e => { if (e.target === viewer || e.target.classList.contains("viewer-stage")) closeViewer(); });
+  viewer.addEventListener("click", e => { if (gestureMoved || zoom.scale > 1) return; if (e.target === viewer || e.target.classList.contains("viewer-stage")) closeViewer(); });
   document.addEventListener("keydown", e => {
     if (!$("dialogModal").hidden) { if (e.key === "Escape") $("dialogCancel").click(); return; }
     if (!viewerOpen || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "Escape") closeViewer(); else if (e.key === "ArrowLeft") stepViewer(-1); else if (e.key === "ArrowRight") stepViewer(1);
     else if (e.key.toLowerCase() === "f") viewerFav.click();
+    else if (e.key === " ") { e.preventDefault(); $("viewerPlay").click(); }
+    else if (e.key === "+" || e.key === "=") zoomAt(zoom.scale * 1.4, innerWidth / 2, innerHeight / 2);
+    else if (e.key === "-") zoomAt(zoom.scale / 1.4, innerWidth / 2, innerHeight / 2);
+    else if (e.key === "0") resetZoom();
   });
-  let touchX = 0, touchY = 0;
-  viewer.addEventListener("touchstart", e => { touchX = e.changedTouches[0].clientX; touchY = e.changedTouches[0].clientY; }, { passive: true });
-  viewer.addEventListener("touchend", e => { const dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY; if (Math.abs(dx) > 50 && Math.abs(dy) < 80) stepViewer(dx < 0 ? 1 : -1); }, { passive: true });
 
   /* back button support (phone back closes viewer / actress instead of leaving the app) */
   window.addEventListener("popstate", () => {
@@ -684,6 +694,117 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   $("viewerDelete").addEventListener("click", async () => { const r = viewerList[viewerIndex]; if (r && await deletePhotos([r])) afterViewerRemove(r); });
   $("viewerMove").addEventListener("click", async () => { const r = viewerList[viewerIndex]; if (!r) return; if (await movePhotos([r])) { if (detailOpen) afterViewerRemove(r); else updateViewer(); } });
+
+  /* ---------- zoom: pinch, double-tap, wheel, drag-to-pan; swipe to change photo when not zoomed ---------- */
+  const stage = viewer.querySelector(".viewer-stage"), zoom = { scale: 1, x: 0, y: 0 };
+  let gestureMoved = false;
+  function applyZoom() { viewerImage.style.transform = zoom.scale === 1 && !zoom.x && !zoom.y ? "" : `translate(${zoom.x}px,${zoom.y}px) scale(${zoom.scale})`; stage.classList.toggle("zoomed", zoom.scale > 1); }
+  function resetZoom() { zoom.scale = 1; zoom.x = 0; zoom.y = 0; applyZoom(); }
+  function clampPan() {
+    const mx = Math.max(0, (viewerImage.clientWidth * zoom.scale - stage.clientWidth) / 2), my = Math.max(0, (viewerImage.clientHeight * zoom.scale - stage.clientHeight) / 2);
+    zoom.x = Math.min(mx, Math.max(-mx, zoom.x)); zoom.y = Math.min(my, Math.max(-my, zoom.y));
+  }
+  function zoomAt(next, cx, cy) {                           // keeps the point under the finger/cursor fixed
+    next = Math.min(5, Math.max(1, next)); const r = viewerImage.getBoundingClientRect();
+    const px = cx - (r.left + r.width / 2 - zoom.x), py = cy - (r.top + r.height / 2 - zoom.y), k = next / zoom.scale;
+    zoom.x = px - (px - zoom.x) * k; zoom.y = py - (py - zoom.y) * k; zoom.scale = next;
+    if (next === 1) { zoom.x = 0; zoom.y = 0; } else clampPan(); applyZoom();
+  }
+  const pts = new Map(); let pinch = null, panStart = null, swipeStart = null, lastTap = { t: 0, x: 0, y: 0 };
+  stage.addEventListener("pointerdown", e => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); stage.classList.add("gesturing"); if (pts.size === 1) gestureMoved = false;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: zoom.scale }; swipeStart = null; panStart = null; gestureMoved = true; }
+    else if (pts.size === 1) { panStart = { x: e.clientX, y: e.clientY, zx: zoom.x, zy: zoom.y }; swipeStart = { x: e.clientX, y: e.clientY }; }
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()]; zoomAt(pinch.s * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d), (a.x + b.x) / 2, (a.y + b.y) / 2); }
+    else if (pts.size === 1 && panStart) {
+      const dx = e.clientX - panStart.x, dy = e.clientY - panStart.y; if (Math.abs(dx) > 8 || Math.abs(dy) > 8) gestureMoved = true;
+      if (zoom.scale > 1) { zoom.x = panStart.zx + dx; zoom.y = panStart.zy + dy; clampPan(); applyZoom(); }
+    }
+  });
+  function endPointer(e) {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    if (pts.size === 1) { const p = [...pts.values()][0]; panStart = { x: p.x, y: p.y, zx: zoom.x, zy: zoom.y }; pinch = null; swipeStart = null; gestureMoved = true; return; }
+    if (pts.size > 0) return;
+    stage.classList.remove("gesturing");
+    if (e.type === "pointerup" && !pinch) {
+      if (gestureMoved && swipeStart && zoom.scale === 1) { const dx = e.clientX - swipeStart.x, dy = e.clientY - swipeStart.y; if (Math.abs(dx) > 50 && Math.abs(dy) < 80) stepViewer(dx < 0 ? 1 : -1); }
+      else if (!gestureMoved && e.target === viewerImage) {                       // double-tap / double-click toggles zoom
+        const now = Date.now();
+        if (now - lastTap.t < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { lastTap.t = 0; zoomAt(zoom.scale > 1 ? 1 : 2.5, e.clientX, e.clientY); }
+        else lastTap = { t: now, x: e.clientX, y: e.clientY };
+      }
+    }
+    pinch = null; swipeStart = null; panStart = null;
+  }
+  stage.addEventListener("pointerup", endPointer); stage.addEventListener("pointercancel", endPointer);
+  stage.addEventListener("wheel", e => { e.preventDefault(); zoomAt(zoom.scale * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY); }, { passive: false });
+
+  /* ---------- slideshow ---------- */
+  let playing = false, slideTimer = null, slideNextIdx = -1, slideSeen = new Set(), slideLock = null;
+  const slideMs = () => Number($("slideshowSelect").value) || 5000;
+  function pickNextIndex() {
+    const n = viewerList.length; if (n < 2) return viewerIndex;
+    if ($("slideshowShuffle").checked) {
+      slideSeen.add(viewerIndex); if (slideSeen.size >= n) slideSeen = new Set([viewerIndex]);
+      let i; do { i = Math.floor(Math.random() * n); } while (slideSeen.has(i)); return i;
+    }
+    return (viewerIndex + 1) % n;
+  }
+  function scheduleSlide() {                                 // runs once the current photo is on screen
+    clearTimeout(slideTimer); if (!playing || !viewerOpen) return;
+    slideNextIdx = pickNextIndex(); const next = viewerList[slideNextIdx]; if (next) getImageUrl(next).catch(() => {});
+    slideTimer = setTimeout(() => {
+      if (!playing || !viewerOpen) return;
+      if (zoom.scale > 1) { scheduleSlide(); return; }       // don't yank a photo away while you're zoomed in
+      viewerIndex = slideNextIdx; updateViewer();
+    }, slideMs());
+  }
+  async function setPlaying(on) {
+    playing = !!on; const b = $("viewerPlay"); b.textContent = playing ? "⏸" : "▶"; b.classList.toggle("is-on", playing);
+    b.setAttribute("aria-label", playing ? "Pause slideshow" : "Start slideshow"); clearTimeout(slideTimer);
+    if (playing) { slideSeen = new Set(); scheduleSlide(); try { slideLock = await navigator.wakeLock?.request("screen"); } catch (_) {} }
+    else { try { await slideLock?.release(); } catch (_) {} slideLock = null; }
+  }
+  $("viewerPlay").addEventListener("click", () => setPlaying(!playing));
+  $("slideshowSelect").addEventListener("change", () => { if (playing) scheduleSlide(); });
+  $("playActress").addEventListener("click", async () => {
+    const list = displayedRecords(); if (!list.length) { toast("No photos to play.", "error"); return; }
+    await openViewer(list, 0); if (viewerOpen) setPlaying(true);
+  });
+
+  /* ---------- random photo ---------- */
+  $("randomPhotoButton").addEventListener("click", async () => {
+    if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
+    if (!(await ensurePassword())) return;
+    const done = busyToast("Shuffling your library…");
+    try {
+      const list = [...await API().getAllImages()]; done(); if (!list.length) { toast("No photos found yet.", "error"); return; }
+      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+      openViewer(list, 0);
+    } catch (e) { done(); toast(`Couldn't load photos: ${e.message || e}`, "error", 6000); }
+  });
+
+  /* ---------- photo sort + remembered place (sort, letter, page survive closing the app) ---------- */
+  let photoSort = "default", shuffledOrder = null, listScrollY = 0;
+  function saveUi() { try { localStorage.setItem("gallery-ui-state", JSON.stringify({ sort: sortSelect.value, letter: selectedLetter, page: actressPage, photoSort })); } catch (_) {} }
+  $("photoSort").addEventListener("change", () => { photoSort = $("photoSort").value; shuffledOrder = null; photoPage = 1; renderPhotos(); saveUi(); });
+  (() => {
+    let ui = {}; try { ui = JSON.parse(localStorage.getItem("gallery-ui-state") || "{}"); } catch (_) {}
+    if (ui.sort && [...sortSelect.options].some(o => o.value === ui.sort)) sortSelect.value = ui.sort;
+    if (typeof ui.letter === "string" && /^(ALL|[A-Z])$/.test(ui.letter)) { selectedLetter = ui.letter; alphabet.querySelectorAll(".letter").forEach(x => x.classList.toggle("active", x.dataset.letter === ui.letter)); }
+    if (Number(ui.page) > 0) actressPage = Number(ui.page);
+    if (["default", "new", "old", "shuffle"].includes(ui.photoSort)) { photoSort = ui.photoSort; $("photoSort").value = photoSort; }
+  })();
+
+  /* ---------- installable app ---------- */
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(() => {});
+  let deferredInstall = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferredInstall = e; $("installBtn").hidden = false; });
+  $("installBtn").addEventListener("click", async () => { if (!deferredInstall) return; deferredInstall.prompt(); try { await deferredInstall.userChoice; } catch (_) {} deferredInstall = null; $("installBtn").hidden = true; });
+  window.addEventListener("appinstalled", () => { $("installBtn").hidden = true; toast("Installed. Open it from your home screen.", "success", 4000); });
 
   /* ---------- lock: wipes decrypted photos from memory, then shows the PIN screen ---------- */
   function lockNow() {
