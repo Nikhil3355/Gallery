@@ -1,6 +1,6 @@
 /* App-shell cache only. It never touches Google/Drive requests or photos (those are cross-origin / blob URLs). */
-const CACHE = "gallery-shell-v1";
-const SHELL = ["./", "index.html", "css/style.css", "js/api.js", "js/app.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
+const CACHE = "gallery-shell-v2";
+const SHELL = ["./", "index.html", "css/style.css", "js/api.js", "js/app.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/emblem-light.png", "icons/emblem-dark.png", "icons/logo-light.png", "icons/logo-dark.png", "icons/favicon-32.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });

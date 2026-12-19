@@ -1,7 +1,7 @@
 {
-  "name": "My Gallery",
-  "short_name": "Gallery",
-  "description": "Personal gallery",
+  "name": "Glimmer",
+  "short_name": "Glimmer",
+  "description": "Glimmer",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

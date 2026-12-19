@@ -9,9 +9,10 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Gallery">
+  <meta name="apple-mobile-web-app-title" content="Glimmer">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>My Gallery</title>
+  <title>Glimmer</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="locked">
@@ -19,7 +20,7 @@
   <!-- PIN screen -->
   <section id="pinScreen" class="pin-screen">
     <div class="pin-card">
-      <div class="pin-logo" aria-hidden="true">◆</div>
+      <div class="pin-logo-img" role="img" aria-label="Glimmer"></div>
       <p class="eyebrow">PERSONAL COLLECTION</p>
       <h1>Welcome back.</h1>
       <p class="muted">Enter your 6-digit PIN to continue.</p>
@@ -34,9 +35,9 @@
 
   <!-- One slim sticky header (the only sticky bar) -->
   <header class="topbar" id="topbar">
-    <a class="brand" href="./" aria-label="My Gallery home">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><defs><linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="2" y="2" width="44" height="44" rx="15" fill="url(#brandGrad)"/><path d="M13 31V17h4l7 8 7-8h4v14h-5v-7l-6 6-6-6v7z" fill="#fff"/></svg></span>
-      <span class="brand-name">My Gallery</span>
+    <a class="brand" href="./" aria-label="Glimmer home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Glimmer</span>
     </a>
 
     <nav class="tabs desktop-tabs" aria-label="Main sections">
@@ -200,7 +201,7 @@
   </main>
 
   <footer class="site-footer">
-    <span>My Gallery</span>
+    <span>Glimmer</span>
     <button type="button" class="btn btn-soft btn-sm" id="installBtn" hidden>⬇ Install app</button>
     <label class="autolock">Slideshow
       <select id="slideshowSelect" class="select select-sm" aria-label="Slideshow speed"><option value="3000">3 s</option><option value="5000" selected>5 s</option><option value="8000">8 s</option></select>

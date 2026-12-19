@@ -7,13 +7,14 @@
   --surface:rgba(255,255,255,.045); --surface-2:rgba(255,255,255,.085);
   --border:rgba(255,255,255,.10); --border-strong:rgba(255,255,255,.18);
   --text:#f3f5fc; --muted:#99a3bd;
-  --accent:#8b5cf6; --accent-2:#22d3ee;
+  --accent:#8b5cf6; --accent-2:#22d3ee; --on-accent:#ffffff;
   --grad:linear-gradient(135deg,#8b5cf6,#22d3ee);
   --heart:#ff5d8f; --danger:#ff7b8a; --ok:#5eead4; --warn:#fbbf24;
   --radius:20px; --header-h:64px;
   --shadow:0 18px 50px rgba(0,0,0,.45);
   --safe-b:env(safe-area-inset-bottom,0px); --safe-t:env(safe-area-inset-top,0px);
   --ease:cubic-bezier(.2,.8,.2,1);
+  --emblem:url("../icons/emblem-light.png"); --logo:url("../icons/logo-light.png");
   color-scheme:dark;
 }
 :root[data-theme="light"]{
@@ -22,6 +23,7 @@
   --border:rgba(20,24,40,.12); --border-strong:rgba(20,24,40,.22);
   --text:#141828; --muted:#5d6580;
   --shadow:0 16px 40px rgba(30,35,70,.16);
+  --emblem:url("../icons/emblem-dark.png"); --logo:url("../icons/logo-dark.png");
   color-scheme:light;
 }
 
@@ -93,8 +95,9 @@ label{display:block;font-weight:650;margin:14px 0 6px}
   backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);
   border-bottom:1px solid var(--border);transition:transform .3s var(--ease);
 }
-.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:800;font-size:17px;letter-spacing:-.01em}
-.brand-mark{width:34px;height:34px;display:block}.brand-mark svg{width:100%;height:100%}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none}
+.brand-mark{width:38px;height:38px;display:block;background:var(--emblem) center/contain no-repeat}
+.brand-name{font-family:Georgia,"Times New Roman",serif;font-weight:700;font-size:23px;letter-spacing:-.025em}
 .desktop-tabs{display:flex;gap:4px;margin-left:12px}
 .tab{
   border:0;background:transparent;color:var(--muted);cursor:pointer;font-weight:650;
@@ -242,6 +245,7 @@ progress{width:100%;height:10px;accent-color:var(--accent);margin-top:6px}
   background:radial-gradient(700px 420px at 20% 0%,rgba(139,92,246,.30),transparent 60%),radial-gradient(700px 420px at 90% 100%,rgba(34,211,238,.20),transparent 60%)}
 .pin-card,.modal-card{position:relative;width:min(400px,100%);padding:34px 28px;border-radius:26px;text-align:center;
   background:var(--surface);border:1px solid var(--border);backdrop-filter:blur(20px);box-shadow:var(--shadow)}
+.pin-logo-img{width:210px;height:184px;max-width:70%;margin:0 auto 8px;background:var(--logo) center/contain no-repeat}
 .pin-card h1{font-size:30px;margin:4px 0 6px}
 .pin-logo{width:54px;height:54px;border-radius:18px;background:var(--grad);display:grid;place-items:center;margin:0 auto 14px;font-size:24px;color:#fff}
 #pinInput{text-align:center;font-size:26px;letter-spacing:.5em;margin:20px 0 4px;padding:12px}
@@ -339,3 +343,7 @@ progress{width:100%;height:10px;accent-color:var(--accent);margin-top:6px}
   .site-footer{padding-bottom:calc(110px + var(--safe-b))}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- text on gold surfaces ---------- */
+.btn-primary,.letter.active,.pager button.active,.seg.active,.bottom-tabs .tab.active,.picker-item.active,.toast-action,
+.photo-card.selected .sel-check,.viewer-actions .icon-btn.is-on,.viewer-actions .btn-soft.is-cover,.pin-logo{color:var(--on-accent)}
