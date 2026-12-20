@@ -195,7 +195,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   function afterFavChange() {
     updateStats();
-    if (currentTab === "favorites" && !detailOpen) renderFavorites();
+    favDirty = true; if (currentTab === "favorites" && !detailOpen) renderFavorites();
     if (detailOpen && photoFilter === "favorites") renderPhotos();
   }
   async function loadFavorites() {
@@ -210,7 +210,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const [cat] = await Promise.all([API().getCatalogue(), loadFavorites().catch(e => toast(`Favourites unavailable: ${e.message}`, "error", 6000))]);
       actresses = cat; lastSynced.textContent = `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-      renderActresses(); populateUploadActresses(); updateStats(); if (currentTab === "favorites") renderFavorites();
+      favDirty = true; renderActresses(); populateUploadActresses(); updateStats(); if (currentTab === "favorites") renderFavorites();
       if (announce) toast(`Loaded ${actresses.length} actresses.`, "success", 2500);
     } catch (e) { lastSynced.textContent = "Sync failed"; toast(`Could not load gallery: ${e.message}`, "error", 6500); }
     finally { $("refreshGalleryButton").disabled = false; updateConnection(); }
@@ -228,7 +228,7 @@ document.addEventListener("DOMContentLoaded", () => {
     finally { googleBtn.disabled = false; }
   });
   $("refreshGalleryButton").addEventListener("click", () => refreshCatalogue(true));
-  function refreshViews() { if (!detailOpen) renderActresses(); else renderPhotos(); if (currentTab === "favorites") renderFavorites(); }
+  function refreshViews() { favDirty = true; if (!detailOpen) renderActresses(); else { renderPhotos(); listStale = true; } if (currentTab === "favorites") renderFavorites(); }
 
   /* ---------- pager ---------- */
   function createPager(container, page, pageCount, onPage) {
@@ -323,6 +323,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   /* ---------- actress detail ---------- */
   let detailPushed = false, viewerPushed = false, ignorePop = 0;
+  let listStale = false, favDirty = true;   // rebuild a view only when its data actually changed
   async function openActress(actress) {
     markViewed(viewedKey(actress.id));
     if (!signedIn()) { toast("Sign in with Google first.", "error"); return; }
@@ -342,7 +343,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!detailOpen) return; setManaging(false); detailOpen = false; selectedActress = null; detail.hidden = true; galleryList.hidden = false;
     photoGrid.replaceChildren(); photoPager.replaceChildren();
     if (detailPushed) { detailPushed = false; ignorePop++; history.back(); }
-    if (restoreTab) showPanel(detailOrigin); renderActresses();
+    if (restoreTab) showPanel(detailOrigin);
+    if (listStale) { listStale = false; renderActresses(); }        // otherwise keep the grid (and its loaded covers) exactly as it was
     if (restoreTab) { const y = listScrollY; requestAnimationFrame(() => window.scrollTo(0, y)); }      // back to exactly where you were
   }
   $("backToActresses").addEventListener("click", () => closeDetail(true));
@@ -391,7 +393,7 @@ document.addEventListener("DOMContentLoaded", () => {
   /* ---------- favourites tab ---------- */
   let favRenderToken = 0;
   async function renderFavorites() {
-    const token = ++favRenderToken, notice = $("favNotice");
+    favDirty = false; const token = ++favRenderToken, notice = $("favNotice");
     notice.hidden = signedIn() && password; notice.textContent = !signedIn() ? "Sign in with Google to see your favourites." : !password ? "Tap any photo or actress to unlock previews with your encryption password." : "";
     const favActresses = actresses.filter(a => favoriteItems.has(fk("actress", a.id)));
     $("favActressGrid").replaceChildren(...favActresses.map(createActressCard));
@@ -487,7 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => {
     const name = b.dataset.tab; if (detailOpen) closeDetail(false);
-    showPanel(name); window.scrollTo({ top: 0 }); if (name === "favorites") renderFavorites();
+    showPanel(name); window.scrollTo({ top: 0 }); if (name === "favorites" && favDirty) renderFavorites();
   }));
 
   /* header: hides on scroll-down (phones), returns on scroll-up so it never blocks photos */
@@ -819,7 +821,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (detailOpen) closeDetail(true);
     photoGrid.replaceChildren(); $("favPhotoGrid").replaceChildren();
     try { sessionStorage.removeItem("gallery-pin-ok"); } catch (_) {}
-    lockUi(); renderActresses(); if (currentTab === "favorites") renderFavorites();
+    favDirty = true; lockUi(); renderActresses(); if (currentTab === "favorites") renderFavorites();
   }
   const autoLockSelect = $("autoLockSelect"); let autoLockMs = 300000;
   try { const v = localStorage.getItem("gallery-autolock"); if (v !== null && [...autoLockSelect.options].some(o => o.value === v)) autoLockMs = Number(v); } catch (_) {}

@@ -23,6 +23,17 @@ const GalleryAPI = (() => {
   let authReady = false;
   let imageRecordsCache = null;
   let imageRecordsCacheAt = 0;
+  let imageTablePromise = null, imageGen = 0;
+  function invalidateImages() { imageRecordsCache = null; imageTablePromise = null; imageGen++; }
+  // One shared read of the Images sheet (kept 5 minutes). Every write calls invalidateImages(); Refresh does too.
+  function getImageTableCached() {
+    if (imageRecordsCache && Date.now() - imageRecordsCacheAt < 300000) return Promise.resolve(imageRecordsCache);
+    if (!imageTablePromise) {
+      const gen = imageGen;
+      imageTablePromise = getSheetTable(CONFIG.imagesSheet).then(t => { if (gen === imageGen) { imageRecordsCache = t; imageRecordsCacheAt = Date.now(); } return t; }).finally(() => { if (gen === imageGen) imageTablePromise = null; });
+    }
+    return imageTablePromise;
+  }
 
   function loadGoogleIdentity() {
     return new Promise((resolve, reject) => {
@@ -235,6 +246,7 @@ const GalleryAPI = (() => {
   }
 
   async function getCatalogue() {
+    invalidateImages();                      // Refresh must really re-read the sheets
     const [actressTable, imageTable] = await Promise.all([
       getSheetTable(CONFIG.actressesSheet), getSheetTable(CONFIG.imagesSheet)
     ]);
@@ -276,11 +288,7 @@ const GalleryAPI = (() => {
   }
 
   async function getImagesForActress(actressId) {
-    if (!imageRecordsCache || Date.now() - imageRecordsCacheAt > 60000) {
-      imageRecordsCache = await getSheetTable(CONFIG.imagesSheet);
-      imageRecordsCacheAt = Date.now();
-    }
-    const table = imageRecordsCache;
+    const table = await getImageTableCached();
     const idx = {
       imageId: colIndex(table.headers, ["ImageID"]),
       actressId: colIndex(table.headers, ["ActressID"]),
@@ -308,11 +316,7 @@ const GalleryAPI = (() => {
   // Used by the Favourites tab: look up photo records across all actresses by ImageID.
   async function getImagesByIds(ids) {
     const wanted = ids ? new Set(ids.map(String)) : null;      // null = every photo
-    if (!imageRecordsCache || Date.now() - imageRecordsCacheAt > 60000) {
-      imageRecordsCache = await getSheetTable(CONFIG.imagesSheet);
-      imageRecordsCacheAt = Date.now();
-    }
-    const table = imageRecordsCache;
+    const table = await getImageTableCached();
     const idx = {
       imageId: colIndex(table.headers, ["ImageID"]), actressId: colIndex(table.headers, ["ActressID"]),
       driveFileId: colIndex(table.headers, ["DriveFileID"]), category: colIndex(table.headers, ["Category"]),
@@ -422,7 +426,7 @@ const GalleryAPI = (() => {
 
   // Delete: sheet rows go first, then the Drive files move to Trash (restorable). Returns a snapshot for Undo.
   async function deleteImages(records) {
-    const t = await getSheetTable(CONFIG.imagesSheet); imageRecordsCache = null;
+    const t = await getSheetTable(CONFIG.imagesSheet); invalidateImages();
     const hits = imageRowsByDriveId(t, records.map(r => r.driveFileId));
     if (!hits.length) throw new Error("Those photos were not found in the Images sheet (already deleted?). Refresh and try again.");
     const ti = colIndex(t.headers, ["ThumbFileID"]);
@@ -443,7 +447,7 @@ const GalleryAPI = (() => {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: rows })
       });
     }
-    imageRecordsCache = null; return { restored: rows.length };
+    invalidateImages(); return { restored: rows.length };
   }
 
   // Move: only changes ActressID on the photo rows. pairs: [{driveFileId, actressId}]. Returns the previous owners for Undo.
@@ -455,7 +459,7 @@ const GalleryAPI = (() => {
     if (!hits.length) throw new Error("Those photos were not found in the Images sheet. Refresh and try again.");
     const previous = hits.map(h => ({ driveFileId: h.driveId, actressId: String(h.row[ai] || "") }));
     await updateCells(CONFIG.imagesSheet, hits.map(h => ({ col: ai, row: h.num, value: target.get(h.driveId) })));
-    imageRecordsCache = null; return { moved: hits.length, previous };
+    invalidateImages(); return { moved: hits.length, previous };
   }
   const moveImages = (records, actressId) => assignImages(records.map(r => ({ driveFileId: r.driveFileId, actressId })));
 
@@ -478,7 +482,7 @@ const GalleryAPI = (() => {
     const it = await getSheetTable(CONFIG.imagesSheet), ai = colIndex(it.headers, ["ActressID"]);
     if (ai < 0) throw new Error("The Images sheet has no ActressID column.");
     const cells = []; it.rows.forEach((r, i) => { if (String(r[ai] || "") === String(sourceId)) cells.push({ col: ai, row: it.rowNums[i], value: String(targetId) }); });
-    await updateCells(CONFIG.imagesSheet, cells); imageRecordsCache = null;
+    await updateCells(CONFIG.imagesSheet, cells); invalidateImages();
     const at = await getSheetTable(CONFIG.actressesSheet), pos = findActressRow(at, sourceId);
     if (pos >= 0) await deleteSheetRows(CONFIG.actressesSheet, [at.rowNums[pos]]);
     try { await removeFavorites("actress", [String(sourceId)]); } catch (_) {}
@@ -555,7 +559,7 @@ const GalleryAPI = (() => {
     const driveFile = await finalResponse.json();
 
     try {
-      imageRecordsCache = null;
+      invalidateImages();
       const values = {
         imageid: uuid(),
         actressid: actress.id,
